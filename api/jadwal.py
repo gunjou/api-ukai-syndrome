@@ -2244,8 +2244,10 @@ from .query import q_jadwal_tukar as qt
 
 
 tukar_request_model = jadwal_ns.model("TukarJadwalRequest", {
+    "jenis": fields.String(required=False, description="TUKAR (default) / PINDAH"),
     "id_jadwal_asal": fields.Integer(required=True, description="Salah satu ID jadwal dari grup milik Anda"),
-    "id_jadwal_tujuan": fields.Integer(required=True, description="Salah satu ID jadwal dari grup milik mentor tujuan"),
+    "id_jadwal_tujuan": fields.Integer(required=False, description="Wajib untuk TUKAR: salah satu ID jadwal dari grup milik mentor tujuan"),
+    "id_mentor_tujuan": fields.Integer(required=False, description="Wajib untuk PINDAH: ID mentor penerima jadwal"),
     "alasan": fields.String(required=False, description="Alasan pengajuan (maks. 500 karakter)")
 })
 
@@ -2259,6 +2261,10 @@ tukar_kandidat_parser.add_argument("id_jadwal", type=int, required=True, locatio
 tukar_kandidat_parser.add_argument("tanggal", type=str, required=False, location="args", help="Filter tanggal grup kandidat (YYYY-MM-DD). Default: hari ini s.d. 14 hari ke depan")
 tukar_kandidat_parser.add_argument("id_mentor", type=int, required=False, location="args", help="Filter kandidat milik mentor tertentu")
 tukar_kandidat_parser.add_argument("search", type=str, required=False, location="args", help="Cari nama mentor, kelas, atau kelompok")
+
+pindah_kandidat_parser = jadwal_ns.parser()
+pindah_kandidat_parser.add_argument("id_jadwal", type=int, required=True, location="args", help="Salah satu ID jadwal dari grup milik Anda")
+pindah_kandidat_parser.add_argument("search", type=str, required=False, location="args", help="Cari nama mentor")
 
 tukar_list_parser = jadwal_ns.parser()
 tukar_list_parser.add_argument("tipe", type=str, required=False, default="semua", location="args", help="masuk / keluar / semua (khusus mentor)")
@@ -2345,6 +2351,33 @@ class JadwalTukarKandidatResource(Resource):
             return _tukar_error("Internal server error", 500)
 
 
+@jadwal_ns.route("/tukar/kandidat-mentor")
+class JadwalPindahKandidatResource(Resource):
+
+    @role_required("mentor")
+    @jadwal_ns.expect(pindah_kandidat_parser)
+    def get(self):
+        """Akses: mentor, Daftar mentor yang bisa menerima pindah grup jadwal milik Anda"""
+
+        id_user = int(get_jwt_identity())
+        args = pindah_kandidat_parser.parse_args()
+
+        try:
+            result = qt.get_kandidat_mentor_pindah(
+                id_mentor=id_user,
+                id_jadwal=args["id_jadwal"],
+                search=args.get("search"),
+            )
+            return {"status": "success", "data": result}, 200
+
+        except qt.TukarError as e:
+            return _tukar_error(e.message, e.code)
+
+        except SQLAlchemyError as e:
+            print(f"[GET /jadwal/tukar/kandidat-mentor] Error: {e}")
+            return _tukar_error("Internal server error", 500)
+
+
 @jadwal_ns.route("/tukar")
 class JadwalTukarListResource(Resource):
 
@@ -2356,24 +2389,39 @@ class JadwalTukarListResource(Resource):
         id_user = int(get_jwt_identity())
         data = request.get_json(silent=True) or {}
 
+        jenis = (data.get("jenis") or qt.JENIS_TUKAR)
+        jenis = jenis.upper() if isinstance(jenis, str) else jenis
         id_asal = data.get("id_jadwal_asal")
         id_tujuan = data.get("id_jadwal_tujuan")
+        id_mentor_tujuan = data.get("id_mentor_tujuan")
 
-        if not isinstance(id_asal, int) or not isinstance(id_tujuan, int):
-            return _tukar_error("id_jadwal_asal dan id_jadwal_tujuan wajib diisi dengan angka", 400)
+        if jenis not in qt.JENIS_REQUEST:
+            return _tukar_error(f"jenis harus salah satu dari {', '.join(qt.JENIS_REQUEST)}", 400)
 
-        if id_asal == id_tujuan:
-            return _tukar_error("id_jadwal_asal dan id_jadwal_tujuan tidak boleh sama", 400)
+        if jenis == qt.JENIS_PINDAH:
+            if not isinstance(id_asal, int) or not isinstance(id_mentor_tujuan, int):
+                return _tukar_error("id_jadwal_asal dan id_mentor_tujuan wajib diisi dengan angka", 400)
+            id_tujuan = None
+        else:
+            if not isinstance(id_asal, int) or not isinstance(id_tujuan, int):
+                return _tukar_error("id_jadwal_asal dan id_jadwal_tujuan wajib diisi dengan angka", 400)
+
+            if id_asal == id_tujuan:
+                return _tukar_error("id_jadwal_asal dan id_jadwal_tujuan tidak boleh sama", 400)
+            id_mentor_tujuan = None
 
         alasan, err = _clean_text(data.get("alasan"), "alasan")
         if err:
             return err
 
         try:
-            result = qt.create_tukar_request(id_user, id_asal, id_tujuan, alasan)
+            result = qt.create_tukar_request(
+                id_user, id_asal, id_tujuan, alasan,
+                jenis=jenis, id_mentor_tujuan=id_mentor_tujuan,
+            )
             return {
                 "status": "success",
-                "message": "Request tukar jadwal berhasil dikirim",
+                "message": "Request pindah jadwal berhasil dikirim" if jenis == qt.JENIS_PINDAH else "Request tukar jadwal berhasil dikirim",
                 "data": result
             }, 201
 

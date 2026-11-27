@@ -27,6 +27,10 @@ STATUS_TUKAR = (
 
 AKSI_DIAJUKAN = "DIAJUKAN"
 
+JENIS_TUKAR = "TUKAR"
+JENIS_PINDAH = "PINDAH"
+JENIS_REQUEST = (JENIS_TUKAR, JENIS_PINDAH)
+
 SISI_ASAL = "ASAL"
 SISI_TUJUAN = "TUJUAN"
 
@@ -300,6 +304,8 @@ def _validate_pair(conn, asal, tujuan, now, exclude_request=None, check_pending=
         raise TukarError("Tidak dapat menukar jadwal dengan mentor yang sama", 400)
 
     for label, grup in (("asal", asal), ("tujuan", tujuan)):
+        if grup["tanggal"] is None:  # PINDAH: tujuan tanpa grup jadwal
+            continue
         mulai = datetime.combine(grup["tanggal"], grup["waktu_mulai"])
         if mulai <= now:
             raise TukarError(f"Grup jadwal {label} sudah dimulai atau sudah lewat", 409, expire=True)
@@ -327,11 +333,33 @@ def _validate_pair(conn, asal, tujuan, now, exclude_request=None, check_pending=
     if _mentor_has_conflict(conn, tujuan["id_mentor"], asal, tujuan["id_jadwal_list"]):
         raise TukarError("Mentor tujuan memiliki jadwal lain yang bentrok dengan grup asal", 409, expire=True)
 
-    if _mentor_has_conflict(conn, asal["id_mentor"], tujuan, asal["id_jadwal_list"]):
+    if tujuan["tanggal"] is not None and _mentor_has_conflict(conn, asal["id_mentor"], tujuan, asal["id_jadwal_list"]):
         raise TukarError("Mentor pengaju memiliki jadwal lain yang bentrok dengan grup tujuan", 409, expire=True)
 
     if check_pending and _ids_in_pending(conn, all_ids, exclude_request):
         raise TukarError("Salah satu jadwal sudah ada di request tukar lain yang masih PENDING", 409)
+
+
+def _get_mentor_target(conn, id_mentor):
+    """Sisi tujuan untuk PINDAH: mentor tanpa grup jadwal."""
+
+    nama = conn.execute(text("""
+        SELECT nama FROM users
+        WHERE id_user = :id AND role = 'mentor' AND status = 1
+    """), {"id": id_mentor}).scalar()
+
+    if nama is None:
+        return None
+
+    return {
+        "id_mentor": id_mentor,
+        "nama_mentor": nama,
+        "tanggal": None,
+        "waktu_mulai": None,
+        "waktu_selesai": None,
+        "id_jadwal_list": [],
+        "paketkelas_list": [],
+    }
 
 
 def _get_request_row(conn, id_request, lock=False):
@@ -366,6 +394,7 @@ def _get_request_detail_ids(conn, id_request):
 def _format_request(row, id_user_login=None):
     data = {
         "id_request": row["id_request"],
+        "jenis": row["jenis"],
         "status": row["status"],
         "mentor_pengaju": {"id_mentor": row["id_mentor_pengaju"], "nama": row["nama_pengaju"]},
         "mentor_tujuan": {"id_mentor": row["id_mentor_tujuan"], "nama": row["nama_tujuan"]},
@@ -378,7 +407,7 @@ def _format_request(row, id_user_login=None):
             "tanggal": row["tanggal_tujuan"].isoformat(),
             "waktu_mulai": _fmt_time(row["waktu_mulai_tujuan"]),
             "waktu_selesai": _fmt_time(row["waktu_selesai_tujuan"]),
-        },
+        } if row["tanggal_tujuan"] else None,
         "alasan": row["alasan"],
         "catatan_respon": row["catatan_respon"],
         "responded_at": serialize_value(row["responded_at"]),
@@ -388,7 +417,8 @@ def _format_request(row, id_user_login=None):
 
     if "total_asal" in row:
         data["grup_asal"]["total_jadwal"] = row["total_asal"]
-        data["grup_tujuan"]["total_jadwal"] = row["total_tujuan"]
+        if data["grup_tujuan"]:
+            data["grup_tujuan"]["total_jadwal"] = row["total_tujuan"]
 
     if id_user_login is not None:
         if row["id_mentor_pengaju"] == id_user_login:
@@ -670,17 +700,95 @@ def get_kandidat_tukar(id_mentor, id_jadwal, tanggal=None, filter_mentor=None, s
         }
 
 
+def get_kandidat_mentor_pindah(id_mentor, id_jadwal, search=None):
+    """
+    Kandidat mentor penerima PINDAH jadwal: mentor aktif yang terdaftar di
+    semua kelas grup asal dan tidak bentrok di slot grup asal.
+    """
+
+    engine = get_connection()
+    now = get_wib()
+
+    with engine.connect() as conn:
+        asal = _get_group_by_jadwal(conn, id_jadwal)
+
+        if not asal:
+            raise TukarError("Jadwal tidak ditemukan", 404)
+
+        if asal["id_mentor"] != id_mentor:
+            raise TukarError("Jadwal bukan milik Anda", 403)
+
+        _validate_asal_only(conn, asal, now)
+
+        params = {
+            "me": id_mentor,
+            "pks_asal": asal["paketkelas_list"],
+            "n_pks_asal": len(asal["paketkelas_list"]),
+            "tgl_asal": asal["tanggal"],
+            "mulai_asal": asal["waktu_mulai"],
+            "selesai_asal": asal["waktu_selesai"],
+        }
+
+        search_sql = ""
+        if search and search.strip():
+            search_sql = " AND u.nama ILIKE :search"
+            params["search"] = f"%{search.strip()}%"
+
+        rows = conn.execute(text(f"""
+            SELECT u.id_user AS id_mentor, u.nama AS nama_mentor
+            FROM users u
+            WHERE u.role = 'mentor'
+              AND u.status = 1
+              AND u.id_user <> :me
+              {search_sql}
+
+              -- terdaftar di semua kelas grup asal
+              AND (
+                  SELECT COUNT(DISTINCT mk.id_paketkelas)
+                  FROM mentorkelas mk
+                  WHERE mk.id_user = u.id_user
+                    AND mk.status = 1
+                    AND mk.id_paketkelas = ANY(CAST(:pks_asal AS integer[]))
+              ) = :n_pks_asal
+
+              -- tidak bentrok di slot asal
+              AND NOT EXISTS (
+                  SELECT 1 FROM jadwal_kelas j
+                  WHERE j.id_mentor = u.id_user
+                    AND j.status = 1
+                    AND {EFF_TANGGAL} = :tgl_asal
+                    AND {EFF_MULAI} < :selesai_asal
+                    AND :mulai_asal < {EFF_SELESAI}
+              )
+            ORDER BY u.nama
+        """), params).mappings().all()
+
+        grup_asal = _group_summary(asal)
+        grup_asal["jadwal"] = _get_jadwal_detail_list(conn, asal["id_jadwal_list"])
+
+        return {"grup_asal": grup_asal, "kandidat": [dict(r) for r in rows]}
+
+
 # ============================================================================ #
 #                                AJUKAN REQUEST                                #
 # ============================================================================ #
 
-def create_tukar_request(id_mentor, id_jadwal_asal, id_jadwal_tujuan, alasan=None):
+def create_tukar_request(id_mentor, id_jadwal_asal, id_jadwal_tujuan=None, alasan=None,
+                         jenis=JENIS_TUKAR, id_mentor_tujuan=None):
+    """TUKAR: butuh id_jadwal_tujuan. PINDAH: butuh id_mentor_tujuan."""
+
     engine = get_connection()
     now = get_wib()
 
     with engine.begin() as conn:
         asal = _get_group_by_jadwal(conn, id_jadwal_asal, lock=True)
-        tujuan = _get_group_by_jadwal(conn, id_jadwal_tujuan, lock=True)
+
+        if jenis == JENIS_PINDAH:
+            tujuan = _get_mentor_target(conn, id_mentor_tujuan)
+            if not tujuan:
+                raise TukarError("Mentor tujuan tidak ditemukan atau tidak aktif", 404)
+        else:
+            tujuan = _get_group_by_jadwal(conn, id_jadwal_tujuan, lock=True)
 
         if not asal or not tujuan:
             raise TukarError("Jadwal tidak ditemukan atau tidak aktif", 404)
@@ -692,18 +800,19 @@ def create_tukar_request(id_mentor, id_jadwal_asal, id_jadwal_tujuan, alasan=Non
 
         id_request = conn.execute(text("""
             INSERT INTO jadwal_tukar_request (
-                id_mentor_pengaju, id_mentor_tujuan,
+                jenis, id_mentor_pengaju, id_mentor_tujuan,
                 tanggal_asal, waktu_mulai_asal, waktu_selesai_asal,
                 tanggal_tujuan, waktu_mulai_tujuan, waktu_selesai_tujuan,
                 alasan, status, created_at, updated_at
             ) VALUES (
-                :pengaju, :tujuan,
+                :jenis, :pengaju, :tujuan,
                 :tgl_asal, :mulai_asal, :selesai_asal,
                 :tgl_tujuan, :mulai_tujuan, :selesai_tujuan,
                 :alasan, :status, :now, :now
             )
             RETURNING id_request
         """), {
+            "jenis": jenis,
             "pengaju": asal["id_mentor"],
             "tujuan": tujuan["id_mentor"],
             "tgl_asal": asal["tanggal"],
@@ -731,11 +840,12 @@ def create_tukar_request(id_mentor, id_jadwal_asal, id_jadwal_tujuan, alasan=Non
 
         return {
             "id_request": id_request,
+            "jenis": jenis,
             "status": STATUS_PENDING,
             "mentor_pengaju": {"id_mentor": asal["id_mentor"], "nama": asal["nama_mentor"]},
             "mentor_tujuan": {"id_mentor": tujuan["id_mentor"], "nama": tujuan["nama_mentor"]},
             "grup_asal": _group_summary(asal),
-            "grup_tujuan": _group_summary(tujuan),
+            "grup_tujuan": _group_summary(tujuan) if tujuan["tanggal"] else None,
         }
 
 
@@ -814,9 +924,10 @@ def get_tukar_request_detail(id_request, id_user, role):
 
         data = _format_request(row, id_user if role == "mentor" else None)
         data["grup_asal"]["total_jadwal"] = len(ids_asal)
-        data["grup_tujuan"]["total_jadwal"] = len(ids_tujuan)
         data["grup_asal"]["jadwal"] = _get_jadwal_detail_list(conn, ids_asal)
-        data["grup_tujuan"]["jadwal"] = _get_jadwal_detail_list(conn, ids_tujuan)
+        if data["grup_tujuan"]:
+            data["grup_tujuan"]["total_jadwal"] = len(ids_tujuan)
+            data["grup_tujuan"]["jadwal"] = _get_jadwal_detail_list(conn, ids_tujuan)
 
         if role == "admin":
             data["log"] = _get_logs(conn, id_request)
@@ -862,13 +973,16 @@ def accept_tukar_request(id_request, id_user, catatan_respon=None):
             conn, row["id_mentor_pengaju"], row["tanggal_asal"],
             row["waktu_mulai_asal"], row["waktu_selesai_asal"], lock=True
         )
-        tujuan_rows = _fetch_group_rows(
-            conn, row["id_mentor_tujuan"], row["tanggal_tujuan"],
-            row["waktu_mulai_tujuan"], row["waktu_selesai_tujuan"], lock=True
-        )
-
         asal = _build_group(conn, asal_rows)
-        tujuan = _build_group(conn, tujuan_rows)
+
+        if row["jenis"] == JENIS_PINDAH:
+            tujuan = _get_mentor_target(conn, row["id_mentor_tujuan"])
+        else:
+            tujuan_rows = _fetch_group_rows(
+                conn, row["id_mentor_tujuan"], row["tanggal_tujuan"],
+                row["waktu_mulai_tujuan"], row["waktu_selesai_tujuan"], lock=True
+            )
+            tujuan = _build_group(conn, tujuan_rows)
 
         try:
             if (
@@ -903,12 +1017,13 @@ def accept_tukar_request(id_request, id_user, catatan_respon=None):
                 "now": now,
                 "ids": snap_asal,
             })
-            conn.execute(update, {
-                "id_mentor": row["id_mentor_pengaju"],
-                "updated_by": id_user,
-                "now": now,
-                "ids": snap_tujuan,
-            })
+            if snap_tujuan:  # PINDAH tidak punya sisi tujuan
+                conn.execute(update, {
+                    "id_mentor": row["id_mentor_pengaju"],
+                    "updated_by": id_user,
+                    "now": now,
+                    "ids": snap_tujuan,
+                })
 
             _set_status(
                 conn, id_request, STATUS_PENDING, STATUS_DITERIMA, id_user,
@@ -946,6 +1061,7 @@ def accept_tukar_request(id_request, id_user, catatan_respon=None):
 
     return {
         "id_request": id_request,
+        "jenis": row["jenis"],
         "status": STATUS_DITERIMA,
         "jadwal_ke_mentor_tujuan": snap_asal,
         "jadwal_ke_mentor_pengaju": snap_tujuan,
