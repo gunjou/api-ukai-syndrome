@@ -373,6 +373,23 @@ def insert_peserta_with_batch_kelas(payload):
         return None
     
 # query/q_peserta.py
+def _insert_kelas_batch(conn, id_user, kelas, now):
+    conn.execute(
+        text("""
+            INSERT INTO pesertakelas (id_user, id_paketkelas, status, created_at, updated_at)
+            VALUES (:id_user, :id_paketkelas, 1, :now, :now)
+        """),
+        {"id_user": id_user, "id_paketkelas": kelas["id_paketkelas"], "now": now}
+    )
+    conn.execute(
+        text("""
+            INSERT INTO userbatch (id_user, id_batch, tanggal_join, status, created_at, updated_at)
+            VALUES (:id_user, :id_batch, :tanggal_join, 1, :now, :now)
+        """),
+        {"id_user": id_user, "id_batch": kelas["id_batch"], "tanggal_join": now, "now": now}
+    )
+
+
 def insert_bulk_peserta(peserta_list):
     engine = get_connection()
     now = get_wita()
@@ -386,20 +403,24 @@ def insert_bulk_peserta(peserta_list):
 
             # 1️⃣ Ambil semua email existing
             q_check = text("""
-                SELECT email, nama 
+                SELECT id_user, email, nama 
                 FROM users 
                 WHERE lower(email) = ANY(:emails) AND status = 1
             """)
             existing = conn.execute(q_check, {"emails": emails}).mappings().all()
-            existing_emails = {row["email"].lower(): row["nama"] for row in existing}
+            existing_emails = {row["email"].lower(): row for row in existing}
 
             # 2️⃣ Ambil semua kelas unik dari CSV
             kelas_names = {str(p["kelas"]).strip().lower() for p in peserta_list if p.get("kelas")}
             kelas_in_db = conn.execute(
                 text("""
-                    SELECT lower(nama_kelas) AS nama_kelas, id_paketkelas, id_batch
-                    FROM paketkelas 
-                    WHERE lower(nama_kelas) = ANY(:kelas_names) AND status = 1
+                    -- nama kelas bisa sama di beberapa batch: ambil yang terbaru di batch aktif
+                    SELECT DISTINCT ON (lower(pk.nama_kelas))
+                        lower(pk.nama_kelas) AS nama_kelas, pk.id_paketkelas, pk.id_batch
+                    FROM paketkelas pk
+                    JOIN batch b ON b.id_batch = pk.id_batch AND b.status = 1
+                    WHERE lower(pk.nama_kelas) = ANY(:kelas_names) AND pk.status = 1
+                    ORDER BY lower(pk.nama_kelas), pk.id_paketkelas DESC
                 """),
                 {"kelas_names": list(kelas_names)}
             ).mappings().all()
@@ -422,11 +443,33 @@ def insert_bulk_peserta(peserta_list):
             for peserta in peserta_list:
                 email = str(peserta["email"]).strip().lower()
 
-                # ✅ Cek duplikat
-                if email in existing_emails:
-                    duplicates.append({
-                        "nama": peserta.get("nama"),
-                        "email": peserta.get("email")
+                kelas = kelas_map.get(str(peserta.get("kelas")).strip().lower())
+                if not kelas:
+                    continue  # (safety, meski sudah difilter di atas)
+
+                # ✅ User lama: duplikat hanya jika sudah ada di batch kelas tujuan
+                existing_user = existing_emails.get(email)
+                if existing_user:
+                    id_user = existing_user["id_user"]
+                    sudah_di_batch = conn.execute(
+                        text("""
+                            SELECT 1 FROM userbatch
+                            WHERE id_user = :id_user AND id_batch = :id_batch AND status = 1
+                            LIMIT 1
+                        """),
+                        {"id_user": id_user, "id_batch": kelas["id_batch"]}
+                    ).first()
+                    if sudah_di_batch:
+                        duplicates.append({
+                            "nama": peserta.get("nama"),
+                            "email": peserta.get("email")
+                        })
+                        continue
+                    _insert_kelas_batch(conn, id_user, kelas, now)
+                    inserted.append({
+                        "id_user": id_user,
+                        "nama": existing_user["nama"],
+                        "email": existing_user["email"]
                     })
                     continue
 
@@ -439,11 +482,6 @@ def insert_bulk_peserta(peserta_list):
                     raw_no_hp = "0" + raw_no_hp[3:] 
                 if raw_no_hp and not raw_no_hp.startswith("0"): # Jika tidak kosong dan tidak diawali dengan 0 → tambahkan 0
                     raw_no_hp = "0" + raw_no_hp
-
-                # ✅ Ambil kelas dari mapping (dijamin ada)
-                kelas = kelas_map.get(str(peserta.get("kelas")).strip().lower())
-                if not kelas:
-                    continue  # (safety, meski sudah difilter di atas)
 
                 # ✅ Insert ke users
                 hash_password = generate_password_hash("123456", method="pbkdf2:sha256")
@@ -470,23 +508,7 @@ def insert_bulk_peserta(peserta_list):
 
                 id_user = user_result["id_user"]
 
-                # ✅ Insert ke pesertakelas
-                conn.execute(
-                    text("""
-                        INSERT INTO pesertakelas (id_user, id_paketkelas, status, created_at, updated_at)
-                        VALUES (:id_user, :id_paketkelas, 1, :now, :now)
-                    """),
-                    {"id_user": id_user, "id_paketkelas": kelas["id_paketkelas"], "now": now}
-                )
-
-                # ✅ Insert ke userbatch
-                conn.execute(
-                    text("""
-                        INSERT INTO userbatch (id_user, id_batch, tanggal_join, status, created_at, updated_at)
-                        VALUES (:id_user, :id_batch, :tanggal_join, 1, :now, :now)
-                    """),
-                    {"id_user": id_user, "id_batch": kelas["id_batch"], "tanggal_join": now, "now": now}
-                )
+                _insert_kelas_batch(conn, id_user, kelas, now)
 
                 inserted.append({
                     "id_user": id_user,
