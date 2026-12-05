@@ -33,6 +33,7 @@ from .jadwal import jadwal_ns
 from .absensi import absensi_ns
 from .kelompok import kelompok_ns
 from .payroll import payroll_ns
+from .video import video_ns
 
 
 api = Flask(__name__)
@@ -109,3 +110,4 @@ restx_api.add_namespace(jadwal_ns, path="/jadwal")
 restx_api.add_namespace(absensi_ns, path="/absensi")
 restx_api.add_namespace(kelompok_ns, path="/kelompok")
 restx_api.add_namespace(payroll_ns, path="/payroll")
+restx_api.add_namespace(video_ns, path="/video")
