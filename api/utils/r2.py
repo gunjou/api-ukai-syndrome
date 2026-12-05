@@ -53,6 +53,32 @@ def upload_stream(fileobj, key, content_type="video/mp4"):
     invalidate_usage()
 
 
+def mp_start(key, content_type="video/mp4"):
+    return _client.create_multipart_upload(Bucket=R2_BUCKET, Key=key, ContentType=content_type)["UploadId"]
+
+
+def mp_part(key, upload_id, part_number, body):
+    _client.upload_part(Bucket=R2_BUCKET, Key=key, UploadId=upload_id, PartNumber=part_number, Body=body)
+
+
+def mp_complete(key, upload_id):
+    """Gabungkan semua part yang sudah diterima R2 (ETag diambil dari R2, bukan dari client)."""
+    parts = []
+    for page in _client.get_paginator("list_parts").paginate(Bucket=R2_BUCKET, Key=key, UploadId=upload_id):
+        parts += [{"PartNumber": p["PartNumber"], "ETag": p["ETag"]} for p in page.get("Parts", [])]
+    if not parts:
+        raise ValueError("Belum ada bagian video yang terupload")
+    _client.complete_multipart_upload(
+        Bucket=R2_BUCKET, Key=key, UploadId=upload_id,
+        MultipartUpload={"Parts": sorted(parts, key=lambda p: p["PartNumber"])},
+    )
+    invalidate_usage()
+
+
+def mp_abort(key, upload_id):
+    _client.abort_multipart_upload(Bucket=R2_BUCKET, Key=key, UploadId=upload_id)
+
+
 def head(key):
     return _client.head_object(Bucket=R2_BUCKET, Key=key)
 

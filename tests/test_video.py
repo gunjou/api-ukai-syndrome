@@ -177,3 +177,72 @@ def test_can_view_video_peserta():
     with patch.object(q_video, "can_manage_video", return_value=False), \
          patch.object(q_video, "get_materi_private_by_user", return_value=[{"id_materi_private": 3}]):
         assert q_video.can_view_video("private", {"id": 3}, "5", "peserta")
+
+
+def _mp_start(c, app, size, role="admin", **target):
+    with patch.object(r2, "total_usage_bytes", return_value=0), \
+         patch.object(r2, "mp_start", return_value="UP1"):
+        return c.post("/video/multipart/start", headers=auth(app, role),
+                      json={"filename": "Kuliah 1.mp4", "size": size, **target})
+
+
+def test_multipart_start_validasi(client):
+    c, app = client
+    assert _mp_start(c, app, 10).status_code == 201
+    assert c.post("/video/multipart/start", headers=auth(app), json={"filename": "a.pdf", "size": 1}).status_code == 400
+    assert _mp_start(c, app, video.VIDEO_MAX_BYTES + 1).status_code == 413
+    assert _mp_start(c, app, 10, "peserta").status_code == 403
+    with patch.object(r2, "total_usage_bytes", return_value=video.R2_QUOTA_BYTES):
+        r = c.post("/video/multipart/start", headers=auth(app), json={"filename": "a.mp4", "size": 10})
+    assert r.status_code == 507
+
+
+def test_multipart_alur_library(client):
+    c, app = client
+    P = video.VIDEO_PART_BYTES
+    size = P + 5
+    d = _mp_start(c, app, size).get_json()["data"]
+    assert d["total_parts"] == 2 and d["key"].startswith("library/") and d["key"].endswith("-Kuliah_1.mp4")
+    tok = d["upload_token"]
+    with patch.object(r2, "mp_part") as part:
+        # ukuran potongan salah ditolak
+        r = c.post("/video/multipart/part", headers=auth(app),
+                   data={"upload_token": tok, "part_number": "2", "file": (io.BytesIO(b"xx"), "blob")})
+        assert r.status_code == 400
+        r = c.post("/video/multipart/part", headers=auth(app),
+                   data={"upload_token": tok, "part_number": "2", "file": (io.BytesIO(b"x" * 5), "blob")})
+        assert r.status_code == 200
+        assert part.call_args.args[:3] == (d["key"], "UP1", 2)
+        # token milik user lain ditolak
+        with app.app_context():
+            other = {"Authorization": "Bearer " + create_access_token(identity="99", additional_claims={"role": "admin"})}
+        r = c.post("/video/multipart/part", headers=other,
+                   data={"upload_token": tok, "part_number": "2", "file": (io.BytesIO(b"x" * 5), "blob")})
+        assert r.status_code == 403
+    with patch.object(r2, "mp_complete"), patch.object(r2, "head", return_value={"ContentLength": size}), \
+         patch.object(r2, "is_faststart", return_value=True):
+        r = c.post("/video/multipart/complete", headers=auth(app), json={"upload_token": tok})
+    assert r.status_code == 201 and r.get_json()["data"]["url_file"] == "r2://" + d["key"]
+    with patch.object(r2, "mp_complete"), patch.object(r2, "head", return_value={"ContentLength": 1}), \
+         patch.object(r2, "delete") as dl:
+        r = c.post("/video/multipart/complete", headers=auth(app), json={"upload_token": tok})
+    assert r.status_code == 400
+    dl.assert_called_once_with(d["key"])
+    assert c.post("/video/multipart/complete", headers=auth(app), json={"upload_token": "palsu"}).status_code == 400
+
+
+def test_multipart_ke_materi(client):
+    c, app = client
+    with patch.object(video, "get_video_row", return_value=ROW_R2):
+        d = _mp_start(c, app, 10, jenis="materi", id=7).get_json()["data"]
+        assert d["key"].startswith("materi/7/")
+        with patch.object(r2, "mp_complete"), patch.object(r2, "head", return_value={"ContentLength": 10}), \
+             patch.object(r2, "delete") as dl, patch.object(r2, "is_faststart", return_value=True), \
+             patch.object(video, "update_url_file", return_value={"id": 7, "judul": "Farmako"}) as upd:
+            r = c.post("/video/multipart/complete", headers=auth(app), json={"upload_token": d["upload_token"]})
+    assert r.status_code == 201
+    upd.assert_called_once_with("materi", 7, "r2://" + d["key"])
+    dl.assert_called_once_with("materi/7/old.mp4")
+    with patch.object(r2, "mp_abort") as ab:
+        assert c.post("/video/multipart/abort", headers=auth(app), json={"upload_token": d["upload_token"]}).status_code == 200
+    ab.assert_called_once_with(d["key"], "UP1")

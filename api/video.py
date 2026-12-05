@@ -2,13 +2,14 @@ import uuid
 from datetime import timedelta
 
 from botocore.exceptions import BotoCoreError, ClientError
-from flask import request
+from flask import current_app, request
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 from flask_jwt_extended import get_jwt, get_jwt_identity
 from flask_restx import Namespace, Resource, fields
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
-from .utils.config import R2_QUOTA_BYTES, VIDEO_MAX_BYTES, VIDEO_URL_EXPIRES, get_wita
+from .utils.config import R2_QUOTA_BYTES, VIDEO_MAX_BYTES, VIDEO_PART_BYTES, VIDEO_URL_EXPIRES, get_wita
 from .utils.decorator import role_required
 from .utils import r2
 from .query.q_video import (
@@ -78,6 +79,39 @@ def _owned_key(jenis, id_, url_file):
     return key if key and key.startswith(f"{JENIS[jenis]['prefix']}/{id_}/") else None
 
 
+def _faststart_warning(data, key):
+    try:
+        fast = r2.is_faststart(key)
+    except (BotoCoreError, ClientError):
+        fast = None
+    if fast is False:
+        data["warning"] = ("Video belum faststart sehingga bisa lambat mulai diputar. "
+                           f"Perbaiki dengan: {FASTSTART_TIP} lalu upload ulang.")
+    return data
+
+
+def _attach_to_materi(jenis, id_, row, key, size):
+    """Set url_file materi ke video R2 baru, hapus video lama milik materi ini."""
+    updated = update_url_file(jenis, id_, r2.R2_PREFIX + key)
+    if not updated:
+        r2.delete(key)  # rollback agar tidak ada object yatim
+        return {"status": "error", "message": "Gagal menyimpan video ke materi"}, 500
+    _log("upload", jenis, id_, key)
+
+    old_key = _owned_key(jenis, id_, row["url_file"])
+    if old_key and old_key != key:
+        try:
+            r2.delete(old_key)
+            _log("delete-old", jenis, id_, old_key)
+        except (BotoCoreError, ClientError) as e:
+            print(f"[video upload] gagal hapus object lama {old_key}: {e}")  # akan tersapu /cleanup
+
+    data = {"provider": "r2", "key": key, "url_file": r2.R2_PREFIX + key, "size_bytes": size,
+            "previous_url_file": row["url_file"]}
+    return {"status": "success", "message": f"Video materi '{updated['judul']}' berhasil diupload ke R2",
+            "data": _faststart_warning(data, key)}, 201
+
+
 def _log(action, jenis, id_, key):
     print(f"[video] {get_wita():%Y-%m-%d %H:%M:%S} user={get_jwt_identity()} "
           f"role={get_jwt().get('role')} {action} {jenis}/{id_} key={key}")
@@ -98,30 +132,7 @@ class VideoUploadResource(Resource):
         if err:
             return err
 
-        updated = update_url_file(jenis, id_, r2.R2_PREFIX + key)
-        if not updated:
-            r2.delete(key)  # rollback agar tidak ada object yatim
-            return {"status": "error", "message": "Gagal menyimpan video ke materi"}, 500
-        _log("upload", jenis, id_, key)
-
-        old_key = _owned_key(jenis, id_, row["url_file"])
-        if old_key:
-            try:
-                r2.delete(old_key)
-                _log("delete-old", jenis, id_, old_key)
-            except (BotoCoreError, ClientError) as e:
-                print(f"[video upload] gagal hapus object lama {old_key}: {e}")  # akan tersapu /cleanup
-
-        data = {"provider": "r2", "key": key, "size_bytes": size, "previous_url_file": row["url_file"]}
-        try:
-            fast = r2.is_faststart(key)
-        except (BotoCoreError, ClientError):
-            fast = None
-        if fast is False:
-            data["warning"] = ("Video belum faststart sehingga bisa lambat mulai diputar. "
-                               f"Perbaiki dengan: {FASTSTART_TIP} lalu upload ulang.")
-        return {"status": "success", "message": f"Video materi '{updated['judul']}' berhasil diupload ke R2",
-                "data": data}, 201
+        return _attach_to_materi(jenis, id_, row, key, size)
 
 
 @video_ns.route("/<string:jenis>/<int:id_>")
@@ -275,14 +286,7 @@ class VideoLibraryUploadResource(Resource):
             return err
         _log("library-upload", "-", 0, key)
         data = {"provider": "r2", "key": key, "url_file": r2.R2_PREFIX + key, "size_bytes": size}
-        try:
-            fast = r2.is_faststart(key)
-        except (BotoCoreError, ClientError):
-            fast = None
-        if fast is False:
-            data["warning"] = ("Video belum faststart sehingga bisa lambat mulai diputar. "
-                               f"Perbaiki dengan: {FASTSTART_TIP} lalu upload ulang.")
-        return {"status": "success", "message": "Video berhasil diupload ke R2", "data": data}, 201
+        return {"status": "success", "message": "Video berhasil diupload ke R2", "data": _faststart_warning(data, key)}, 201
 
 
 @video_ns.route("/library/play-url")
@@ -298,3 +302,165 @@ class VideoLibraryPlayUrlResource(Resource):
         return {"status": "success", "data": {
             "provider": "r2", "url": r2.presigned_get(key), "expires_at": expires_at.isoformat(),
         }}, 200
+
+
+
+# ===================== Upload per potongan (multipart) ===================== #
+# Lewat Cloudflare proxy tiap request dibatasi 100 MB / 100 detik, jadi browser mengirim
+# video per potongan VIDEO_PART_BYTES; R2 sendiri yang menggabungkannya jadi satu file.
+
+MP_TOKEN_MAX_AGE = 24 * 3600
+
+mp_start_model = video_ns.model("VideoMultipartStart", {
+    "filename": fields.String(required=True, example="kuliah-1.mp4"),
+    "size": fields.Integer(required=True, description="Ukuran file (byte)"),
+    "jenis": fields.String(description="'materi' / 'private'; kosongkan untuk galeri (library)"),
+    "id": fields.Integer(description="ID materi jika jenis diisi"),
+})
+mp_token_model = video_ns.model("VideoMultipartToken", {
+    "upload_token": fields.String(required=True),
+})
+mp_part_parser = video_ns.parser()
+mp_part_parser.add_argument("upload_token", location="form", required=True)
+mp_part_parser.add_argument("part_number", location="form", type=int, required=True)
+mp_part_parser.add_argument("file", location="files", type=FileStorage, required=True)
+
+
+def _mp_serializer():
+    return URLSafeTimedSerializer(current_app.config["JWT_SECRET_KEY"], salt="video-multipart")
+
+
+def _mp_token():
+    """Baca token upload dari form/json; token mengikat key, upload_id, ukuran, target, dan user."""
+    raw = request.form.get("upload_token") or (request.get_json(silent=True) or {}).get("upload_token")
+    try:
+        t = _mp_serializer().loads(raw or "", max_age=MP_TOKEN_MAX_AGE)
+    except BadSignature:
+        return None, ({"status": "error", "message": "Token upload tidak valid atau kedaluwarsa"}, 400)
+    if t["uid"] != str(get_jwt_identity()):
+        return None, ({"status": "error", "message": "Token upload bukan milik Anda"}, 403)
+    return t, None
+
+
+@video_ns.route("/multipart/start")
+class VideoMultipartStartResource(Resource):
+    @video_ns.expect(mp_start_model)
+    @role_required(["admin", "mentor"])
+    def post(self):
+        """Akses: (admin/mentor), Mulai upload video per potongan ke R2 (galeri atau langsung ke materi)"""
+        body = request.get_json(silent=True) or {}
+        filename = (body.get("filename") or "").strip()
+        size = body.get("size")
+        jenis, id_ = body.get("jenis"), body.get("id")
+
+        if not filename.lower().endswith(".mp4"):
+            return {"status": "error", "message": "Format video harus .mp4 (video/mp4)"}, 400
+        if not isinstance(size, int) or size <= 0:
+            return {"status": "error", "message": "Ukuran file tidak valid"}, 400
+        if size > VIDEO_MAX_BYTES:
+            return {"status": "error", "message": f"Ukuran file melebihi batas {VIDEO_MAX_BYTES // 1024**3} GB"}, 413
+
+        if jenis:
+            if not isinstance(id_, int):
+                return {"status": "error", "message": "id materi wajib diisi"}, 400
+            _, err = _load(jenis, id_)
+            if err:
+                return err
+            key = f"{JENIS[jenis]['prefix']}/{id_}/{uuid.uuid4()}.mp4"
+        else:
+            jenis, id_ = None, None
+            key = f"{LIBRARY_PREFIX}{uuid.uuid4().hex[:8]}-{secure_filename(filename) or 'video.mp4'}"
+
+        try:
+            remaining = R2_QUOTA_BYTES - r2.total_usage_bytes(force=True)
+            if size > remaining:
+                return {"status": "error", "message": "Kuota penyimpanan R2 tidak cukup",
+                        "data": {"size_bytes": size, "remaining_bytes": max(remaining, 0)}}, 507
+            upload_id = r2.mp_start(key)
+        except (BotoCoreError, ClientError) as e:
+            print(f"[video multipart start] R2 error: {e}")
+            return {"status": "error", "message": "Gagal memulai upload ke R2, silakan ulangi"}, 502
+
+        token = _mp_serializer().dumps({"k": key, "u": upload_id, "s": size, "j": jenis, "i": id_,
+                                        "uid": str(get_jwt_identity())})
+        _log("multipart-start", jenis or "-", id_ or 0, key)
+        return {"status": "success", "data": {
+            "upload_token": token, "key": key, "part_size": VIDEO_PART_BYTES,
+            "total_parts": -(-size // VIDEO_PART_BYTES),
+        }}, 201
+
+
+@video_ns.route("/multipart/part")
+class VideoMultipartPartResource(Resource):
+    @video_ns.expect(mp_part_parser)
+    @role_required(["admin", "mentor"])
+    def post(self):
+        """Akses: (admin/mentor), Kirim satu potongan video (boleh diulang jika gagal)"""
+        t, err = _mp_token()
+        if err:
+            return err
+        total = -(-t["s"] // VIDEO_PART_BYTES)
+        n = request.form.get("part_number", type=int)
+        if not n or n < 1 or n > total:
+            return {"status": "error", "message": f"part_number harus 1..{total}"}, 400
+        chunk = request.files.get("file")
+        if not chunk:
+            return {"status": "error", "message": "Potongan file wajib diisi"}, 400
+        body = chunk.read()
+        expected = VIDEO_PART_BYTES if n < total else t["s"] - VIDEO_PART_BYTES * (total - 1)
+        if len(body) != expected:
+            return {"status": "error", "message": f"Ukuran potongan {n} harus {expected} byte"}, 400
+        try:
+            r2.mp_part(t["k"], t["u"], n, body)
+        except (BotoCoreError, ClientError) as e:
+            print(f"[video multipart part] R2 error: {e}")
+            return {"status": "error", "message": f"Gagal mengirim potongan {n}, silakan ulangi"}, 502
+        return {"status": "success", "data": {"part_number": n}}, 200
+
+
+@video_ns.route("/multipart/complete")
+class VideoMultipartCompleteResource(Resource):
+    @video_ns.expect(mp_token_model)
+    @role_required(["admin", "mentor"])
+    def post(self):
+        """Akses: (admin/mentor), Gabungkan semua potongan jadi satu video (dan pasang ke materi bila ada)"""
+        t, err = _mp_token()
+        if err:
+            return err
+        key = t["k"]
+        try:
+            r2.mp_complete(key, t["u"])
+            size = r2.head(key)["ContentLength"]
+        except (BotoCoreError, ClientError, ValueError) as e:
+            print(f"[video multipart complete] Error: {e}")
+            return {"status": "error", "message": "Gagal menggabungkan video, silakan upload ulang"}, 502
+        if size != t["s"]:
+            r2.delete(key)
+            return {"status": "error", "message": "Ukuran video di R2 tidak sesuai, silakan upload ulang"}, 400
+
+        if t["j"]:
+            row, err = _load(t["j"], t["i"])
+            if err:
+                r2.delete(key)
+                return err
+            return _attach_to_materi(t["j"], t["i"], row, key, size)
+
+        _log("library-upload", "-", 0, key)
+        data = {"provider": "r2", "key": key, "url_file": r2.R2_PREFIX + key, "size_bytes": size}
+        return {"status": "success", "message": "Video berhasil diupload ke R2", "data": _faststart_warning(data, key)}, 201
+
+
+@video_ns.route("/multipart/abort")
+class VideoMultipartAbortResource(Resource):
+    @video_ns.expect(mp_token_model)
+    @role_required(["admin", "mentor"])
+    def post(self):
+        """Akses: (admin/mentor), Batalkan upload dan buang potongan yang sudah terkirim"""
+        t, err = _mp_token()
+        if err:
+            return err
+        try:
+            r2.mp_abort(t["k"], t["u"])
+        except (BotoCoreError, ClientError) as e:
+            print(f"[video multipart abort] R2 error: {e}")  # upload menggantung tidak dihitung sebagai object
+        return {"status": "success", "message": "Upload dibatalkan"}, 200

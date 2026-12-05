@@ -20,6 +20,8 @@ R2_SECRET_ACCESS_KEY = os.getenv("R2_SECRET_ACCESS_KEY")
 R2_QUOTA_BYTES = int(float(os.getenv("R2_QUOTA_GB", "20")) * 1024**3)
 VIDEO_MAX_BYTES = int(float(os.getenv("VIDEO_MAX_GB", "2")) * 1024**3)
 VIDEO_URL_EXPIRES = int(os.getenv("VIDEO_URL_EXPIRES", "10800"))
+# Ukuran potongan upload; harus < 100 MB (batas body request Cloudflare proxy).
+VIDEO_PART_BYTES = int(float(os.getenv("VIDEO_PART_MB", "32")) * 1024**2)
 
 # === Konfigurasi AI === #
 
