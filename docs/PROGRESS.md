@@ -2,20 +2,21 @@
 
 ## Sekarang
 - Status: **fitur Booster selesai end-to-end** — backend Flask + Go, FE admin, FE mentor, FE peserta. Semua diuji (regresi backend 2026-12-09, uji browser FE 2026-12-10). Sisa data uji 0.
-- **Di-commit 2026-12-10 di semua repo** (Flask, Go, 3 FE; lokal, belum push). File milik user yang sengaja tidak di-commit (mis. `api/auth.py`, `.xlsx`, URL dev lokal) dibiarkan.
+- **Di-commit 2026-12-10 di semua repo** (Flask, Go, 3 FE; sudah di-push ke origin/main). File milik user yang sengaja tidak di-commit (mis. `api/auth.py`, `.xlsx`, URL dev lokal) dibiarkan.
 - ⚠️ `web-ukai-syndrome/src/utils/Api.jsx` & `web-ukai-mentor/src/utils/api.js` berisi URL dev lokal — jangan ikut commit. Tiap FE kini punya `CLAUDE.md` + `docs/PROGRESS.md`.
-- Langkah persis berikutnya: push → deploy (dengan izin). Opsional: pindahkan skrip uji ke repo.
+- Langkah persis berikutnya: deploy manual oleh user (urutan: skema DB → Flask → Go → FE admin/mentor/peserta). Opsional: pindahkan skrip uji ke repo.
 - Backup file sebelum edit FE ada di scratchpad sesi (bisa terhapus): `backup_fe1`, `backup_fe1c`, `backup_fe1d`, `backup_mentor2`, `backup_peserta`.
 
 ## Roadmap Booster
 1. [x] Backend Flask (tahap 1–4a, A, B, C, C2)
 2. [x] Backend Go peserta (4d, C) — lihat `../api-ukaisyndrome-v2/docs/PROGRESS.md`
 3. [x] Frontend admin, mentor, peserta (2026-12-10)
-4. [ ] Commit [x] 2026-12-10 → push + deploy (dengan izin)
+4. [ ] Commit [x] 2026-12-10 → push [x] → deploy (manual user)
 
 ## Todo
 - [x] Commit semua repo 2026-12-10
-- [ ] Push & deploy (dengan izin)
+- [x] Push 2026-12-10
+- [ ] Deploy (manual oleh user)
 - [ ] Belum diuji end-to-end di UI (risiko minor, disepakati tidak diuji): bulk upload peserta/jadwal booster (admin); tampilan booster di Tukar Jadwal admin & mentor, Daftar Absen, Payroll; filter booster Schedules untuk mentor non-wali kelas; export PDF mentor berisi jadwal booster
 - [ ] (opsional) `GET /tryout/list` role peserta belum memuat tryout booster — hanya perlu bila UI peserta lama di `web-ukai-syndrome` masih dipakai
 - [ ] (opsional) pindahkan skrip uji booster dari scratchpad ke `tests/booster/` (scratchpad bisa terhapus)
