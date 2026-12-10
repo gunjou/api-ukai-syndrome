@@ -15,6 +15,7 @@ from reportlab.platypus import (
 )
 
 from ..utils.config import get_wib
+from ..query.q_payroll import label_booster
 
 
 
@@ -464,7 +465,7 @@ def _slip_rincian(styles, rincian, ringkasan):
         tanggal = date.fromisoformat(sesi["tanggal"])
 
         nama_kelas = ", ".join(
-            kelas["nama_kelas"] or kelas["nama_kelompok"] or "-"
+            kelas["nama_kelas"] or kelas["nama_kelompok"] or label_booster(kelas) or "-"
             for kelas in sesi["kelas"]
         )
 

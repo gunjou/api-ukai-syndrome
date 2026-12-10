@@ -839,12 +839,17 @@ class AbsensiPesertaListResource(Resource):
                     "message": "Jadwal tidak ditemukan atau bukan jadwal mentor"
                 }, 404
 
-            if jadwal.get("id_kelompok") is not None:
+            # Selain jadwal kelas (kelompok / booster / kelompok booster) -> cek roster jadwal
+            if jadwal.get("id_paketkelas") is None:
                 peserta = get_peserta_roster_jadwal(
                     data["id_jadwal"],
                     data["id_peserta"]
                 )
-                not_found_message = "Peserta tidak terdaftar pada kelompok tersebut"
+                not_found_message = (
+                    "Peserta tidak terdaftar pada kelompok tersebut"
+                    if jadwal.get("id_kelompok") is not None
+                    else "Peserta tidak terdaftar pada jadwal tersebut"
+                )
             else:
                 peserta = get_peserta_for_manual_attendance(
                     data["id_peserta"],

@@ -4,6 +4,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 
 from .utils.decorator import role_required, session_required
 from .query.q_tryout import *
+from .query.q_booster import is_tryout_dipakai_booster, get_booster_by_id, is_mentor_of_booster, is_peserta_aktif_booster
 
 
 tryout_ns = Namespace('tryout', description='Manajemen Tryout')
@@ -46,6 +47,10 @@ tryout_parser.add_argument('search', type=str, required=False)
 tunggakan_monitoring_parser = reqparse.RequestParser()
 tunggakan_monitoring_parser.add_argument('id_paketkelas', type=int, required=True, help='ID paket kelas wajib diisi')
 tunggakan_monitoring_parser.add_argument('id_user', type=int, required=False, help='ID peserta untuk melihat detail tunggakan')
+
+tunggakan_booster_parser = reqparse.RequestParser()
+tunggakan_booster_parser.add_argument('id_booster', type=int, required=True, help='ID booster wajib diisi')
+tunggakan_booster_parser.add_argument('id_user', type=int, required=False, help='ID peserta untuk melihat detail tunggakan')
 
 attempt_answer_model = tryout_ns.model("AttemptAnswer", {
     "attempt_token": fields.String(required=True, description="UUID token attempt"),
@@ -218,6 +223,10 @@ class TryoutAssignToClassResource(Resource):
             return {"message": "id_batch harus diisi."}, 400
 
         try:
+            # Tryout booster harus khusus booster; hanya menolak bila akan mengaktifkan kelas
+            if id_paketkelas_list != [] and is_tryout_dipakai_booster(id_tryout):
+                return {"message": "Tryout sudah dipakai booster, tidak dapat di-assign ke kelas reguler"}, 409
+
             success = assign_tryout_to_classes(
                 id_tryout,
                 id_batch,
@@ -493,6 +502,41 @@ class TryoutTunggakanMonitoringResource(Resource):
             return {"status": "error", "message": "Peserta tidak terdaftar pada paket kelas ini"}, 404
 
         result = get_tunggakan_monitoring(id_paketkelas=id_paketkelas, id_user=id_user)
+
+        if result is None:
+            return {"status": "error", "message": "Gagal mengambil monitoring tunggakan"}, 500
+
+        return {"status": "success", "data": result}, 200
+
+@tryout_ns.route('/tunggakan/monitoring/booster')
+class TryoutTunggakanMonitoringBoosterResource(Resource):
+
+    @jwt_required()
+    @role_required(['admin', 'mentor'])
+    @tryout_ns.expect(tunggakan_booster_parser)
+    def get(self):
+        """Akses: admin / mentor booster. Monitoring tunggakan soal tryout booster (format sama dengan per kelas)."""
+
+        args = tunggakan_booster_parser.parse_args()
+        id_booster = args.get('id_booster')
+        id_user = args.get('id_user')
+
+        if id_booster <= 0:
+            return {"status": "error", "message": "ID booster tidak valid"}, 400
+
+        if id_user is not None and id_user <= 0:
+            return {"status": "error", "message": "ID user tidak valid"}, 400
+
+        if not get_booster_by_id(id_booster):
+            return {"status": "error", "message": "Booster tidak ditemukan"}, 404
+
+        if get_jwt().get("role") == 'mentor' and not is_mentor_of_booster(int(get_jwt_identity()), id_booster):
+            return {"status": "error", "message": "Anda tidak memiliki akses ke booster ini"}, 403
+
+        if id_user is not None and not is_peserta_aktif_booster(id_user, id_booster):
+            return {"status": "error", "message": "Peserta tidak terdaftar pada booster ini"}, 404
+
+        result = get_tunggakan_monitoring(id_booster=id_booster, id_user=id_user)
 
         if result is None:
             return {"status": "error", "message": "Gagal mengambil monitoring tunggakan"}, 500

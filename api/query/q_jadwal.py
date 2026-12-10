@@ -259,6 +259,8 @@ def get_all_jadwal(
                         u.nama ILIKE :search
                         OR pk.nama_kelas ILIKE :search
                         OR kb.nama_kelompok ILIKE :search
+                        OR bs.nama_booster ILIKE :search
+                        OR bsk.nama_kelompok ILIKE :search
                         OR j.topik ILIKE :search
                         OR j.catatan ILIKE :search
                     )
@@ -271,6 +273,8 @@ def get_all_jadwal(
                     FROM jadwal_kelas j
                     LEFT JOIN paketkelas pk ON pk.id_paketkelas = j.id_paketkelas
                     LEFT JOIN kelompok_belajar kb ON kb.id_kelompok = j.id_kelompok
+                    LEFT JOIN booster_kelompok bsk ON bsk.id_booster_kelompok = j.id_booster_kelompok
+                    LEFT JOIN booster bs ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
                     LEFT JOIN users u ON u.id_user = j.id_mentor
                     {where_clause}
                 """),
@@ -287,7 +291,13 @@ def get_all_jadwal(
                 text(f"""
                     SELECT
                         j.id_jadwal, j.id_paketkelas, pk.nama_kelas, j.id_kelompok, kb.nama_kelompok,
-                        CASE WHEN j.id_kelompok IS NOT NULL THEN 'KELOMPOK' ELSE 'KELAS' END AS target_type,
+                        j.id_booster, bs.nama_booster, j.id_booster_kelompok, bsk.nama_kelompok AS nama_booster_kelompok,
+                        CASE
+                            WHEN j.id_booster IS NOT NULL THEN 'BOOSTER'
+                            WHEN j.id_booster_kelompok IS NOT NULL THEN 'BOOSTER_KELOMPOK'
+                            WHEN j.id_kelompok IS NOT NULL THEN 'KELOMPOK'
+                            ELSE 'KELAS'
+                        END AS target_type,
                         j.id_mentor, u.nama AS nama_mentor,
                         u.nickname AS nickname_mentor,j.topik, j.catatan, j.tanggal, j.waktu_mulai, j.waktu_selesai,
                         j.tanggal_reschedule, j.waktu_mulai_reschedule, j.waktu_selesai_reschedule,
@@ -298,6 +308,8 @@ def get_all_jadwal(
                     FROM jadwal_kelas j
                     LEFT JOIN paketkelas pk ON pk.id_paketkelas = j.id_paketkelas
                     LEFT JOIN kelompok_belajar kb ON kb.id_kelompok = j.id_kelompok
+                    LEFT JOIN booster_kelompok bsk ON bsk.id_booster_kelompok = j.id_booster_kelompok
+                    LEFT JOIN booster bs ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
                     LEFT JOIN users u ON u.id_user = j.id_mentor
                     {where_clause}
                     ORDER BY
@@ -335,7 +347,13 @@ def get_jadwal_by_id(id_jadwal):
             result = conn.execute(text("""
                 SELECT
                     j.id_jadwal, j.id_paketkelas, pk.nama_kelas, j.id_kelompok, kb.nama_kelompok,
-                    CASE WHEN j.id_kelompok IS NOT NULL THEN 'KELOMPOK' ELSE 'KELAS' END AS target_type,
+                    j.id_booster, bs.nama_booster, j.id_booster_kelompok, bsk.nama_kelompok AS nama_booster_kelompok,
+                    CASE
+                        WHEN j.id_booster IS NOT NULL THEN 'BOOSTER'
+                        WHEN j.id_booster_kelompok IS NOT NULL THEN 'BOOSTER_KELOMPOK'
+                        WHEN j.id_kelompok IS NOT NULL THEN 'KELOMPOK'
+                        ELSE 'KELAS'
+                    END AS target_type,
                     j.id_mentor, u.nama AS nama_mentor,
                     j.topik, j.catatan, j.tanggal, j.waktu_mulai, j.waktu_selesai,
                     j.tanggal_reschedule, j.waktu_mulai_reschedule, j.waktu_selesai_reschedule,
@@ -351,6 +369,10 @@ def get_jadwal_by_id(id_jadwal):
                     ON pk.id_paketkelas = j.id_paketkelas
                 LEFT JOIN kelompok_belajar kb
                     ON kb.id_kelompok = j.id_kelompok
+                LEFT JOIN booster_kelompok bsk
+                    ON bsk.id_booster_kelompok = j.id_booster_kelompok
+                LEFT JOIN booster bs
+                    ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
                 LEFT JOIN users u
                     ON u.id_user = j.id_mentor
                 WHERE j.id_jadwal = :id_jadwal
@@ -593,6 +615,8 @@ def get_all_jadwal_by_mentor(
                         u.nama ILIKE :search
                         OR pk.nama_kelas ILIKE :search
                         OR kb.nama_kelompok ILIKE :search
+                        OR bs.nama_booster ILIKE :search
+                        OR bsk.nama_kelompok ILIKE :search
                         OR j.topik ILIKE :search
                         OR j.catatan ILIKE :search
                     )
@@ -607,7 +631,13 @@ def get_all_jadwal_by_mentor(
                         pk.nama_kelas,
                         j.id_kelompok,
                         kb.nama_kelompok,
-                        CASE WHEN j.id_kelompok IS NOT NULL THEN 'KELOMPOK' ELSE 'KELAS' END AS target_type,
+                        j.id_booster, bs.nama_booster, j.id_booster_kelompok, bsk.nama_kelompok AS nama_booster_kelompok,
+                        CASE
+                            WHEN j.id_booster IS NOT NULL THEN 'BOOSTER'
+                            WHEN j.id_booster_kelompok IS NOT NULL THEN 'BOOSTER_KELOMPOK'
+                            WHEN j.id_kelompok IS NOT NULL THEN 'KELOMPOK'
+                            ELSE 'KELAS'
+                        END AS target_type,
                         j.id_mentor,
                         u.nama AS nama_mentor,
                         u.nickname AS nickname_mentor,
@@ -651,6 +681,12 @@ def get_all_jadwal_by_mentor(
                     LEFT JOIN kelompok_belajar kb
                         ON kb.id_kelompok = j.id_kelompok
                        AND kb.status = 1
+                    LEFT JOIN booster_kelompok bsk
+                        ON bsk.id_booster_kelompok = j.id_booster_kelompok
+                       AND bsk.status = 1
+                    LEFT JOIN booster bs
+                        ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
+                       AND bs.status = 1
 
                     LEFT JOIN users u
                         ON u.id_user = j.id_mentor
@@ -692,7 +728,13 @@ def get_jadwal_by_id_mentor(id_jadwal, id_mentor):
             result = conn.execute(text("""
                 SELECT
                     j.id_jadwal, j.id_paketkelas, pk.nama_kelas, j.id_kelompok, kb.nama_kelompok,
-                    CASE WHEN j.id_kelompok IS NOT NULL THEN 'KELOMPOK' ELSE 'KELAS' END AS target_type,
+                    j.id_booster, bs.nama_booster, j.id_booster_kelompok, bsk.nama_kelompok AS nama_booster_kelompok,
+                    CASE
+                        WHEN j.id_booster IS NOT NULL THEN 'BOOSTER'
+                        WHEN j.id_booster_kelompok IS NOT NULL THEN 'BOOSTER_KELOMPOK'
+                        WHEN j.id_kelompok IS NOT NULL THEN 'KELOMPOK'
+                        ELSE 'KELAS'
+                    END AS target_type,
                     j.id_mentor, u.nama AS nama_mentor, u.nickname AS nickname_mentor,
                     j.topik, j.catatan, j.tanggal, j.waktu_mulai, j.waktu_selesai,
                     j.tanggal_reschedule, j.waktu_mulai_reschedule, j.waktu_selesai_reschedule,
@@ -710,6 +752,12 @@ def get_jadwal_by_id_mentor(id_jadwal, id_mentor):
                 LEFT JOIN kelompok_belajar kb
                     ON kb.id_kelompok = j.id_kelompok
                    AND kb.status = 1
+                LEFT JOIN booster_kelompok bsk
+                    ON bsk.id_booster_kelompok = j.id_booster_kelompok
+                   AND bsk.status = 1
+                LEFT JOIN booster bs
+                    ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
+                   AND bs.status = 1
                 LEFT JOIN users u
                     ON u.id_user = j.id_mentor
                    AND u.status = 1
@@ -771,7 +819,11 @@ _GROUP_EFEKTIF_SELESAI = "COALESCE(j.waktu_selesai_reschedule, j.waktu_selesai)"
 _GROUP_SELECT_COLUMNS = f"""
     j.id_jadwal, j.id_paketkelas, pk.nama_kelas, j.id_kelompok, kb.nama_kelompok,
     j.id_mentorship, ms.nama_mentorship,
+    j.id_booster, bs.nama_booster,
+    j.id_booster_kelompok, bsk.nama_kelompok AS nama_booster_kelompok,
     CASE
+        WHEN j.id_booster IS NOT NULL THEN 'BOOSTER'
+        WHEN j.id_booster_kelompok IS NOT NULL THEN 'BOOSTER_KELOMPOK'
         WHEN j.id_mentorship IS NOT NULL THEN 'PRIVATE'
         WHEN j.id_kelompok IS NOT NULL THEN 'KELOMPOK'
         ELSE 'KELAS'
@@ -790,6 +842,8 @@ _GROUP_JOINS = """
     LEFT JOIN paketkelas pk ON pk.id_paketkelas = j.id_paketkelas
     LEFT JOIN kelompok_belajar kb ON kb.id_kelompok = j.id_kelompok
     LEFT JOIN mentorship ms ON ms.id_mentorship = j.id_mentorship
+    LEFT JOIN booster_kelompok bsk ON bsk.id_booster_kelompok = j.id_booster_kelompok
+    LEFT JOIN booster bs ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
     LEFT JOIN users u ON u.id_user = j.id_mentor
 """
 
@@ -850,6 +904,10 @@ def _build_jadwal_groups(rows):
             "nama_kelompok": item["nama_kelompok"],
             "id_mentorship": item["id_mentorship"],
             "nama_mentorship": item["nama_mentorship"],
+            "id_booster": item["id_booster"],
+            "nama_booster": item["nama_booster"],
+            "id_booster_kelompok": item["id_booster_kelompok"],
+            "nama_booster_kelompok": item["nama_booster_kelompok"],
         })
         group["count"] += 1
 
@@ -867,6 +925,7 @@ def get_group_all_jadwal_v2(
     page=None,
     per_page=None,
     upcoming_first=False,
+    id_booster=None,
 ):
     """Daftar jadwal yang sudah di-group per mentor + type_pertemuan + tanggal + jam efektif.
 
@@ -909,6 +968,11 @@ def get_group_all_jadwal_v2(
                 where_clause += " AND j.type_pertemuan = :type_pertemuan"
                 params["type_pertemuan"] = type_pertemuan
 
+            # booster utuh + semua kelompok booster-nya
+            if id_booster is not None:
+                where_clause += " AND bs.id_booster = :id_booster"
+                params["id_booster"] = id_booster
+
             if search and search.strip():
                 where_clause += """
                     AND (
@@ -916,6 +980,8 @@ def get_group_all_jadwal_v2(
                         OR pk.nama_kelas ILIKE :search
                         OR kb.nama_kelompok ILIKE :search
                         OR ms.nama_mentorship ILIKE :search
+                        OR bs.nama_booster ILIKE :search
+                        OR bsk.nama_kelompok ILIKE :search
                         OR j.topik ILIKE :search
                         OR j.catatan ILIKE :search
                     )
@@ -990,7 +1056,7 @@ def get_group_all_jadwal_v2(
                     {_GROUP_JOINS}
                     ORDER BY
                         g.urut ASC,
-                        COALESCE(pk.nama_kelas, kb.nama_kelompok, ms.nama_mentorship) ASC,
+                        COALESCE(pk.nama_kelas, kb.nama_kelompok, ms.nama_mentorship, bsk.nama_kelompok, bs.nama_booster) ASC,
                         j.id_jadwal ASC
                 """),
                 params
@@ -1052,7 +1118,7 @@ def get_group_jadwal_by_id_v2(id_jadwal, id_mentor=None):
                        AND j.status = 1
                     {_GROUP_JOINS}
                     ORDER BY
-                        COALESCE(pk.nama_kelas, kb.nama_kelompok, ms.nama_mentorship) ASC,
+                        COALESCE(pk.nama_kelas, kb.nama_kelompok, ms.nama_mentorship, bsk.nama_kelompok, bs.nama_booster) ASC,
                         j.id_jadwal ASC
                 """),
                 params
@@ -1088,7 +1154,7 @@ def _get_group_members_v2(conn, id_jadwal, for_update=False):
                 WHERE j.id_jadwal = :id_jadwal
                   AND j.status = 1
             )
-            SELECT j.id_jadwal, j.id_paketkelas, j.id_kelompok, j.id_mentorship, j.id_mentor, j.type_pertemuan
+            SELECT j.id_jadwal, j.id_paketkelas, j.id_kelompok, j.id_mentorship, j.id_booster, j.id_booster_kelompok, j.id_mentor, j.type_pertemuan
             FROM jadwal_kelas j
             JOIN ref g
                 ON j.id_mentor = g.id_mentor
@@ -1322,6 +1388,8 @@ def update_jadwal_v2(payload):
                     id_paketkelas = :id_paketkelas,
                     id_kelompok = :id_kelompok,
                     id_mentorship = :id_mentorship,
+                    id_booster = :id_booster,
+                    id_booster_kelompok = :id_booster_kelompok,
                     id_mentor = :id_mentor,
                     topik = :topik,
                     catatan = :catatan,
@@ -1401,12 +1469,12 @@ def insert_jadwal_v2(payload):
         with engine.begin() as conn:
             id_jadwal = conn.execute(text("""
                 INSERT INTO jadwal_kelas (
-                    id_paketkelas, id_kelompok, id_mentorship, id_mentor,
+                    id_paketkelas, id_kelompok, id_mentorship, id_booster, id_booster_kelompok, id_mentor,
                     topik, catatan, tanggal, waktu_mulai, waktu_selesai, type_pertemuan,
                     status, created_by, created_at, updated_by, updated_at
                 )
                 VALUES (
-                    :id_paketkelas, :id_kelompok, :id_mentorship, :id_mentor,
+                    :id_paketkelas, :id_kelompok, :id_mentorship, :id_booster, :id_booster_kelompok, :id_mentor,
                     :topik, :catatan, :tanggal, :waktu_mulai, :waktu_selesai, :type_pertemuan,
                     1, :created_by, :now, :updated_by, :now
                 )
@@ -1469,6 +1537,8 @@ def get_group_all_jadwal_by_mentor(
                         u.nama ILIKE :search
                         OR pk.nama_kelas ILIKE :search
                         OR kb.nama_kelompok ILIKE :search
+                        OR bs.nama_booster ILIKE :search
+                        OR bsk.nama_kelompok ILIKE :search
                         OR j.topik ILIKE :search
                         OR j.catatan ILIKE :search
                     )
@@ -1483,7 +1553,13 @@ def get_group_all_jadwal_by_mentor(
                         pk.nama_kelas,
                         j.id_kelompok,
                         kb.nama_kelompok,
-                        CASE WHEN j.id_kelompok IS NOT NULL THEN 'KELOMPOK' ELSE 'KELAS' END AS target_type,
+                        j.id_booster, bs.nama_booster, j.id_booster_kelompok, bsk.nama_kelompok AS nama_booster_kelompok,
+                        CASE
+                            WHEN j.id_booster IS NOT NULL THEN 'BOOSTER'
+                            WHEN j.id_booster_kelompok IS NOT NULL THEN 'BOOSTER_KELOMPOK'
+                            WHEN j.id_kelompok IS NOT NULL THEN 'KELOMPOK'
+                            ELSE 'KELAS'
+                        END AS target_type,
 
                         j.id_mentor,
                         u.nama AS nama_mentor,
@@ -1531,6 +1607,12 @@ def get_group_all_jadwal_by_mentor(
                     LEFT JOIN kelompok_belajar kb
                         ON kb.id_kelompok = j.id_kelompok
                        AND kb.status = 1
+                    LEFT JOIN booster_kelompok bsk
+                        ON bsk.id_booster_kelompok = j.id_booster_kelompok
+                       AND bsk.status = 1
+                    LEFT JOIN booster bs
+                        ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
+                       AND bs.status = 1
 
                     LEFT JOIN users u
                         ON u.id_user = j.id_mentor
@@ -1599,6 +1681,10 @@ def get_group_all_jadwal_by_mentor(
                     "nama_kelas": item["nama_kelas"],
                     "id_kelompok": item["id_kelompok"],
                     "nama_kelompok": item["nama_kelompok"],
+                    "id_booster": item["id_booster"],
+                    "nama_booster": item["nama_booster"],
+                    "id_booster_kelompok": item["id_booster_kelompok"],
+                    "nama_booster_kelompok": item["nama_booster_kelompok"],
                     "target_type": item["target_type"],
                     "topik": item["topik"],
                     "catatan": item["catatan"],
@@ -1673,7 +1759,13 @@ def get_group_jadwal_by_id_mentor(id_jadwal, id_mentor):
                     pk.nama_kelas,
                     j.id_kelompok,
                     kb.nama_kelompok,
-                    CASE WHEN j.id_kelompok IS NOT NULL THEN 'KELOMPOK' ELSE 'KELAS' END AS target_type,
+                    j.id_booster, bs.nama_booster, j.id_booster_kelompok, bsk.nama_kelompok AS nama_booster_kelompok,
+                    CASE
+                        WHEN j.id_booster IS NOT NULL THEN 'BOOSTER'
+                        WHEN j.id_booster_kelompok IS NOT NULL THEN 'BOOSTER_KELOMPOK'
+                        WHEN j.id_kelompok IS NOT NULL THEN 'KELOMPOK'
+                        ELSE 'KELAS'
+                    END AS target_type,
 
                     j.id_mentor,
                     u.nama AS nama_mentor,
@@ -1720,6 +1812,12 @@ def get_group_jadwal_by_id_mentor(id_jadwal, id_mentor):
                 LEFT JOIN kelompok_belajar kb
                     ON kb.id_kelompok = j.id_kelompok
                    AND kb.status = 1
+                LEFT JOIN booster_kelompok bsk
+                    ON bsk.id_booster_kelompok = j.id_booster_kelompok
+                   AND bsk.status = 1
+                LEFT JOIN booster bs
+                    ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
+                   AND bs.status = 1
 
                 LEFT JOIN users u
                     ON u.id_user = j.id_mentor
@@ -1744,7 +1842,7 @@ def get_group_jadwal_by_id_mentor(id_jadwal, id_mentor):
                   ) = :waktu_selesai_efektif
 
                 ORDER BY
-                    COALESCE(pk.nama_kelas, kb.nama_kelompok) ASC,
+                    COALESCE(pk.nama_kelas, kb.nama_kelompok, bsk.nama_kelompok, bs.nama_booster) ASC,
                     j.id_jadwal ASC
             """), {
                 "id_mentor": id_mentor,
@@ -1778,6 +1876,10 @@ def get_group_jadwal_by_id_mentor(id_jadwal, id_mentor):
                         "nama_kelas": row["nama_kelas"],
                         "id_kelompok": row["id_kelompok"],
                         "nama_kelompok": row["nama_kelompok"],
+                        "id_booster": row["id_booster"],
+                        "nama_booster": row["nama_booster"],
+                        "id_booster_kelompok": row["id_booster_kelompok"],
+                        "nama_booster_kelompok": row["nama_booster_kelompok"],
                         "target_type": row["target_type"],
 
                         "topik": row["topik"],

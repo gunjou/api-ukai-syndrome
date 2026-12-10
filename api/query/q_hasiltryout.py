@@ -343,22 +343,28 @@ def get_hasiltryout_list_for_mentor(id_mentor, id_tryout=None):
             """)
             paketkelas = conn.execute(paketkelas_query, {"id_mentor": id_mentor}).fetchall()
 
-            if not paketkelas:
-                return []  # Mentor tidak pegang kelas apa pun
-
             paketkelas_ids = [row[0] for row in paketkelas]
+            tryout_ids = []
 
             # 2. Ambil tryout dari paket kelas itu
-            tryout_query = text(f"""
-                SELECT id_tryout FROM to_paketkelas
-                WHERE status = 1 AND id_paketkelas = ANY(:kelas_ids)
-            """)
-            tryout_list = conn.execute(tryout_query, {"kelas_ids": paketkelas_ids}).fetchall()
+            if paketkelas_ids:
+                tryout_query = text(f"""
+                    SELECT id_tryout FROM to_paketkelas
+                    WHERE status = 1 AND id_paketkelas = ANY(:kelas_ids)
+                """)
+                tryout_ids = [row[0] for row in conn.execute(tryout_query, {"kelas_ids": paketkelas_ids}).fetchall()]
 
-            if not tryout_list:
-                return []  # Tidak ada tryout di kelas mentor
+            # 2b. Tambah tryout dari booster yang diampu mentor
+            tryout_ids += [row[0] for row in conn.execute(text("""
+                SELECT bt.id_tryout
+                FROM booster_tryout bt
+                JOIN booster bs ON bs.id_booster = bt.id_booster AND bs.status = 1
+                JOIN booster_mentor bm ON bm.id_booster = bt.id_booster AND bm.status = 1
+                WHERE bt.status = 1 AND bm.id_mentor = :id_mentor
+            """), {"id_mentor": id_mentor}).fetchall()]
 
-            tryout_ids = [row[0] for row in tryout_list]
+            if not tryout_ids:
+                return []  # Mentor tidak punya tryout dari kelas maupun booster
 
             # 3. Ambil hasil tryout
             base_query = """

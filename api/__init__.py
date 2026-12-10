@@ -32,6 +32,7 @@ from .hasiltryout import hasiltryout_ns
 from .jadwal import jadwal_ns
 from .absensi import absensi_ns
 from .kelompok import kelompok_ns
+from .booster import booster_ns
 from .payroll import payroll_ns
 from .video import video_ns
 from .jadwal_materi import jadwal_materi_ns
@@ -110,6 +111,7 @@ restx_api.add_namespace(hasiltryout_ns, path="/hasil-tryout")
 restx_api.add_namespace(jadwal_ns, path="/jadwal")
 restx_api.add_namespace(absensi_ns, path="/absensi")
 restx_api.add_namespace(kelompok_ns, path="/kelompok")
+restx_api.add_namespace(booster_ns, path="/booster")
 restx_api.add_namespace(payroll_ns, path="/payroll")
 restx_api.add_namespace(video_ns, path="/video")
 restx_api.add_namespace(jadwal_materi_ns, path="/jadwal-materi")

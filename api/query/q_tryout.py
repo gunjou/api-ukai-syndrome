@@ -115,6 +115,20 @@ def get_tryout_list_by_user(id_user: int, role: str):
                     WHERE pm.id_user = :id_user AND t.status = 1 AND pk.status = 1 AND tp.status = 1
                     ORDER BY t.created_at DESC
                 """), {"id_user": id_user}).mappings().fetchall()
+
+                # Tryout dari booster yang diampu mentor (query kelas di atas tidak diubah)
+                booster_rows = conn.execute(text("""
+                    SELECT t.*, NULL AS id_paketkelas, NULL AS nama_kelas, bs.id_booster, bs.nama_booster
+                    FROM tryout t
+                    JOIN booster_tryout bt ON bt.id_tryout = t.id_tryout AND bt.status = 1
+                    JOIN booster bs ON bs.id_booster = bt.id_booster AND bs.status = 1
+                    JOIN booster_mentor bm ON bm.id_booster = bt.id_booster AND bm.status = 1
+                    WHERE bm.id_mentor = :id_user AND t.status = 1
+                """), {"id_user": id_user}).mappings().fetchall()
+
+                if booster_rows:
+                    # sort stabil: urutan baris kelas yang lama tetap terjaga
+                    result = sorted(list(result) + list(booster_rows), key=lambda r: r["created_at"], reverse=True)
             else:
                 return []
             
@@ -1071,7 +1085,36 @@ def submit_tryout_attempt(attempt_token: str, id_user: int):
         return None, "Internal server error"
 
 
-def get_tunggakan_monitoring(id_paketkelas: int, id_user: int = None):
+# Sumber data tunggakan: kelas (default, SQL identik dengan sebelumnya) atau booster
+_TUNGGAKAN_SUMBER = {
+    "kelas": {
+        "__TRYOUT_FROM__": "to_paketkelas tp",
+        "__TRYOUT_WHERE__": "tp.id_paketkelas = :id_paketkelas",
+        "__PESERTA__": """SELECT DISTINCT ps.id_user, u.nama
+                    FROM pesertakelas ps
+                    JOIN users u ON u.id_user = ps.id_user AND u.status = 1
+                    WHERE ps.id_paketkelas = :id_paketkelas
+                      AND ps.status = 1""",
+    },
+    "booster": {
+        "__TRYOUT_FROM__": "booster_tryout tp",
+        "__TRYOUT_WHERE__": "tp.id_booster = :id_booster",
+        "__PESERTA__": """SELECT DISTINCT bp.id_peserta AS id_user, u.nama
+                    FROM booster_peserta bp
+                    JOIN users u ON u.id_user = bp.id_peserta AND u.status = 1
+                    WHERE bp.id_booster = :id_booster
+                      AND bp.status = 1""",
+    },
+}
+
+
+def _tunggakan_sql(sql, sumber):
+    for key, value in _TUNGGAKAN_SUMBER[sumber].items():
+        sql = sql.replace(key, value)
+    return text(sql)
+
+
+def get_tunggakan_monitoring(id_paketkelas: int = None, id_user: int = None, id_booster: int = None):
     """
     Monitoring tunggakan soal tryout berdasarkan paket kelas.
 
@@ -1083,19 +1126,21 @@ def get_tunggakan_monitoring(id_paketkelas: int, id_user: int = None):
     """
 
     engine = get_connection()
+    sumber = "booster" if id_booster is not None else "kelas"
+    target = {"id_booster": id_booster} if id_booster is not None else {"id_paketkelas": id_paketkelas}
 
     try:
         with engine.connect() as conn:
 
             # DETAIL SATU PESERTA
             if id_user is not None:
-                query = text("""
+                query = _tunggakan_sql("""
                     WITH tryout_soal AS (
                         SELECT t.id_tryout, t.judul, COUNT(DISTINCT st.id_soaltryout) AS total_soal
-                        FROM to_paketkelas tp
+                        FROM __TRYOUT_FROM__
                         JOIN tryout t ON t.id_tryout = tp.id_tryout
                         LEFT JOIN soaltryout st ON st.id_tryout = t.id_tryout AND st.status = 1
-                        WHERE tp.id_paketkelas = :id_paketkelas
+                        WHERE __TRYOUT_WHERE__
                           AND tp.status = 1
                           AND t.status = 1
                           AND t.visibility = 'open'
@@ -1119,11 +1164,11 @@ def get_tunggakan_monitoring(id_paketkelas: int, id_user: int = None):
                     FROM tryout_soal ts
                     LEFT JOIN answered_questions aq ON aq.id_tryout = ts.id_tryout
                     ORDER BY ts.id_tryout ASC
-                """)
+                """, sumber)
 
                 rows = conn.execute(
                     query,
-                    {"id_paketkelas": id_paketkelas, "id_user": id_user}
+                    {**target, "id_user": id_user}
                 ).mappings().fetchall()
 
                 tryouts = []
@@ -1164,24 +1209,20 @@ def get_tunggakan_monitoring(id_paketkelas: int, id_user: int = None):
                 }
 
             # MONITORING SEMUA PESERTA
-            query = text("""
+            query = _tunggakan_sql("""
                 WITH tryout_soal AS (
                     SELECT t.id_tryout, COUNT(DISTINCT st.id_soaltryout) AS total_soal
-                    FROM to_paketkelas tp
+                    FROM __TRYOUT_FROM__
                     JOIN tryout t ON t.id_tryout = tp.id_tryout
                     LEFT JOIN soaltryout st ON st.id_tryout = t.id_tryout AND st.status = 1
-                    WHERE tp.id_paketkelas = :id_paketkelas
+                    WHERE __TRYOUT_WHERE__
                       AND tp.status = 1
                       AND t.status = 1
                       AND t.visibility = 'open'
                     GROUP BY t.id_tryout
                 ),
                 peserta AS (
-                    SELECT DISTINCT ps.id_user, u.nama
-                    FROM pesertakelas ps
-                    JOIN users u ON u.id_user = ps.id_user AND u.status = 1
-                    WHERE ps.id_paketkelas = :id_paketkelas
-                      AND ps.status = 1
+                    __PESERTA__
                 ),
                 total_kewajiban AS (
                     SELECT COALESCE(SUM(total_soal), 0) AS total_soal
@@ -1211,9 +1252,9 @@ def get_tunggakan_monitoring(id_paketkelas: int, id_user: int = None):
                 SELECT id_user, nama, total_soal, soal_dikerjakan
                 FROM peserta_progress
                 ORDER BY (total_soal - soal_dikerjakan) DESC, nama ASC
-            """)
+            """, sumber)
 
-            rows = conn.execute(query, {"id_paketkelas": id_paketkelas}).mappings().fetchall()
+            rows = conn.execute(query, target).mappings().fetchall()
 
             peserta = []
             total_peserta = total_tunggakan = total_progress = 0

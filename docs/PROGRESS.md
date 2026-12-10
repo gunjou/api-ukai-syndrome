@@ -1,0 +1,53 @@
+# Progres — api-ukai-syndrome (Flask)
+
+## Sekarang
+- Status: **fitur Booster selesai end-to-end** — backend Flask + Go, FE admin, FE mentor, FE peserta. Semua diuji (regresi backend 2026-12-09, uji browser FE 2026-12-10). Sisa data uji 0.
+- **Di-commit 2026-12-10 di semua repo** (Flask, Go, 3 FE; lokal, belum push). File milik user yang sengaja tidak di-commit (mis. `api/auth.py`, `.xlsx`, URL dev lokal) dibiarkan.
+- ⚠️ `web-ukai-syndrome/src/utils/Api.jsx` & `web-ukai-mentor/src/utils/api.js` berisi URL dev lokal — jangan ikut commit. Tiap FE kini punya `CLAUDE.md` + `docs/PROGRESS.md`.
+- Langkah persis berikutnya: push → deploy (dengan izin). Opsional: pindahkan skrip uji ke repo.
+- Backup file sebelum edit FE ada di scratchpad sesi (bisa terhapus): `backup_fe1`, `backup_fe1c`, `backup_fe1d`, `backup_mentor2`, `backup_peserta`.
+
+## Roadmap Booster
+1. [x] Backend Flask (tahap 1–4a, A, B, C, C2)
+2. [x] Backend Go peserta (4d, C) — lihat `../api-ukaisyndrome-v2/docs/PROGRESS.md`
+3. [x] Frontend admin, mentor, peserta (2026-12-10)
+4. [ ] Commit [x] 2026-12-10 → push + deploy (dengan izin)
+
+## Todo
+- [x] Commit semua repo 2026-12-10
+- [ ] Push & deploy (dengan izin)
+- [ ] Belum diuji end-to-end di UI (risiko minor, disepakati tidak diuji): bulk upload peserta/jadwal booster (admin); tampilan booster di Tukar Jadwal admin & mentor, Daftar Absen, Payroll; filter booster Schedules untuk mentor non-wali kelas; export PDF mentor berisi jadwal booster
+- [ ] (opsional) `GET /tryout/list` role peserta belum memuat tryout booster — hanya perlu bila UI peserta lama di `web-ukai-syndrome` masih dipakai
+- [ ] (opsional) pindahkan skrip uji booster dari scratchpad ke `tests/booster/` (scratchpad bisa terhapus)
+- [ ] Ditunda, hanya bila client minta: ranking/leaderboard tryout booster (terpisah dari reguler), forum booster, monitoring booster di admin (Monitoring Materi, tunggakan tryout), laporan/rekap tryout booster di admin, Materi Progress & Rekap Kelas booster di FE mentor (backend belum ada)
+
+## Frontend Booster (ringkas, karena repo FE tidak punya docs)
+- **Admin** `web-ukai-syndrome/src`: `App.js` (route `/booster`, `/booster/:idBooster`), `components/admin/Header.jsx` (menu Booster), `pages/admin/DaftarBooster.jsx`, `pages/admin/booster/*` (DetailBooster 5 tab), `modal/ImportKelompokModal.jsx` (prop `resource`), `jadwal/jadwalTarget.js`, `jadwal/BoosterTargetFields.jsx`, `jadwal/modal/TambahJadwalForm.jsx`, `EditJadwalV2Form.jsx`, `jadwal/Daftarjadwal.jsx` (filter `b:<id>`), `jadwal/Daftarabsen.jsx` (cari), `jadwal/PertukaranJadwalAdmin.jsx`, `modal/DetailPayrollModal.jsx` (badge oranye).
+- **Mentor** `web-ukai-mentor/src`: `utils/target.js` baru (`getBoosterName`, `getClassFilterKey`) dipakai ±15 tampilan jadwal/absensi/dashboard/PDF; `SchedulePage` + `ScheduleCalendar` (filter & hitungan kelas booster); `services/participantService.js` (`getMentorClassesWithBooster`, id picker `b<id>` → `/booster/mentor/me/<id>` & `/tryout/tunggakan/monitoring/booster`) dipakai Peserta & Tunggakan Tryout.
+- **Peserta** `web-ukai-peserta/src`: `services/schedule.service.ts` (fallback nama booster), `types/schedule.ts` (field booster). Modul & tryout booster tampil otomatis dari Go.
+- Prinsip: nama booster hanya fallback setelah `nama_kelas`/`nama_kelompok` → tampilan data lama identik.
+
+## Selesai
+- 2026-12 Tahap 1: CRUD booster, peserta, kelompok (+peserta), mentor, modul, bulk import peserta (`api/booster.py`, `q_booster.py`)
+- 2026-12 Tahap 2: jadwal untuk target booster / kelompok booster (`q_jadwal.py`, `jadwal.py`)
+- 2026-12 Tahap 3: absensi & payroll booster (`q_absensi.py`, `q_payroll.py`, `e_slip_payroll.py`); fix bug lama update status absensi
+- 2026-12 Tahap 4a: jadwal & absensi sisi mentor; tukar/pindah jadwal booster (`q_jadwal_tukar.py`); `GET /jadwal` admin memuat kolom booster
+- 2026-12 A: `GET /booster/mentor/me`, `/booster/mentor/me/<id>`
+- 2026-12 B: bulk import jadwal booster (`q_jadwal_bulk.py`; kolom staging `booster_raw`, `id_booster`, `id_booster_kelompok`)
+- 2026-12 C: tabel `booster_tryout` + endpoint; tryout eksklusif kelas ⟂ booster (409)
+- 2026-12-09 C2: tryout booster di `/tryout/list` & `/hasil-tryout/mentor` (mentor); `GET /tryout/tunggakan/monitoring/booster`
+- 2026-12-09 Regresi lengkap semua tahap
+- 2026-12-09 FE admin 1a–1c: menu & detail booster, import peserta, jadwal booster (tambah/edit/filter)
+- 2026-12-10 FE admin 1d: booster di Daftar Absen (cari), Tukar Jadwal, Payroll
+- 2026-12-10 FE mentor 2a–2c: nama booster di jadwal/absensi/dashboard/PDF, filter Schedules, pilihan booster di Peserta & Tunggakan Tryout
+- 2026-12-10 FE peserta: nama jadwal booster; modul booster terverifikasi tampil
+
+## Keputusan
+- Booster terpisah dari kelas reguler (tabel `booster_*` sendiri), bukan memakai paketkelas — agar data & alur kelas lama tidak terdampak.
+- Pola "booster-only": akses booster hanya ditambah untuk item yang tidak terjangkau jalur kelas — output lama (termasuk duplikat lama) tetap identik.
+- Tryout eksklusif: tryout milik kelas tidak boleh di-assign ke booster & sebaliknya (409) — menghindari hasil/ranking tercampur.
+- Ranking tryout booster tidak digabung dengan reguler; ditunda sampai client minta.
+- Jadwal ONLINE tidak boleh menargetkan kelompok booster (kelompok hanya OFFLINE).
+- Hapus booster ditolak (400) bila masih ada jadwal mendatang.
+- FE: nama booster selalu fallback setelah nama kelas/kelompok (data lama tidak berubah); tiap FE punya helper sendiri (tidak saling salin kode).
+- Path mentor memakai `/booster/mentor/me` karena `/booster/mentor/<int>` sudah dipakai DELETE.
