@@ -4,7 +4,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 
 from .utils.decorator import role_required, session_required
 from .query.q_tryout import *
-from .query.q_booster import is_tryout_dipakai_booster, get_booster_by_id, is_mentor_of_booster, is_peserta_aktif_booster
+from .query.q_booster import is_tryout_dipakai_booster, get_booster_by_id, is_peserta_aktif_booster
 
 
 tryout_ns = Namespace('tryout', description='Manajemen Tryout')
@@ -529,9 +529,6 @@ class TryoutTunggakanMonitoringBoosterResource(Resource):
 
         if not get_booster_by_id(id_booster):
             return {"status": "error", "message": "Booster tidak ditemukan"}, 404
-
-        if get_jwt().get("role") == 'mentor' and not is_mentor_of_booster(int(get_jwt_identity()), id_booster):
-            return {"status": "error", "message": "Anda tidak memiliki akses ke booster ini"}, 403
 
         if id_user is not None and not is_peserta_aktif_booster(id_user, id_booster):
             return {"status": "error", "message": "Peserta tidak terdaftar pada booster ini"}, 404

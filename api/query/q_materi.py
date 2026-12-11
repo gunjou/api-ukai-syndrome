@@ -59,6 +59,16 @@ def is_mentor_of_modul(id_user, id_modul):
                 WHERE m.id_modul = :id_modul
                   AND mtr.id_user = :id_user
                   AND m.status = 1
+
+                UNION ALL
+
+                -- modul booster aktif: semua mentor bisa mengajar di booster
+                SELECT 1
+                FROM modul m
+                JOIN booster_modul bmd ON bmd.id_modul = m.id_modul AND bmd.status = 1
+                JOIN booster bs ON bs.id_booster = bmd.id_booster AND bs.status = 1
+                WHERE m.id_modul = :id_modul
+                  AND m.status = 1
                 LIMIT 1
             """), {"id_user": id_user, "id_modul": id_modul}).first()
             return result is not None

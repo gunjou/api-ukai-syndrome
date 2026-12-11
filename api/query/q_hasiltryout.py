@@ -354,14 +354,13 @@ def get_hasiltryout_list_for_mentor(id_mentor, id_tryout=None):
                 """)
                 tryout_ids = [row[0] for row in conn.execute(tryout_query, {"kelas_ids": paketkelas_ids}).fetchall()]
 
-            # 2b. Tambah tryout dari booster yang diampu mentor
+            # 2b. Tambah tryout dari semua booster aktif (semua mentor bisa mengajar di booster)
             tryout_ids += [row[0] for row in conn.execute(text("""
                 SELECT bt.id_tryout
                 FROM booster_tryout bt
                 JOIN booster bs ON bs.id_booster = bt.id_booster AND bs.status = 1
-                JOIN booster_mentor bm ON bm.id_booster = bt.id_booster AND bm.status = 1
-                WHERE bt.status = 1 AND bm.id_mentor = :id_mentor
-            """), {"id_mentor": id_mentor}).fetchall()]
+                WHERE bt.status = 1
+            """)).fetchall()]
 
             if not tryout_ids:
                 return []  # Mentor tidak punya tryout dari kelas maupun booster

@@ -294,9 +294,8 @@ BULK_JADWAL_REQUIRED_COLUMNS = [
 # nama_kelompok diisi untuk jadwal OFFLINE lintas kelas (kosongkan nama_kelas)
 BULK_JADWAL_OPTIONAL_COLUMNS = [
     "nama_kelompok",
-    # nama_booster: jadwal booster; + nama_kelompok_booster: jadwal kelompok booster (OFFLINE)
+    # nama_booster: jadwal booster (ONLINE/OFFLINE)
     "nama_booster",
-    "nama_kelompok_booster",
 ]
 
 
@@ -391,44 +390,6 @@ def get_bulk_booster_mapping():
     return mapping
 
 
-def get_bulk_booster_kelompok_mapping():
-    """Mapping (id_booster, nama kelompok) -> list id_booster_kelompok (nama unik per booster)."""
-
-    engine = get_connection()
-
-    with engine.connect() as conn:
-        result = conn.execute(text("""
-            SELECT id_booster_kelompok, id_booster, nama_kelompok
-            FROM booster_kelompok
-            WHERE status = 1
-        """)).mappings().fetchall()
-
-    mapping = {}
-
-    for row in result:
-        key = normalize_text(row["nama_kelompok"])
-
-        if key:
-            mapping.setdefault((row["id_booster"], key), []).append(
-                row["id_booster_kelompok"]
-            )
-
-    return mapping
-
-
-def get_bulk_mentor_booster_mapping():
-    engine = get_connection()
-
-    with engine.connect() as conn:
-        result = conn.execute(text("""
-            SELECT id_mentor, id_booster
-            FROM booster_mentor
-            WHERE status = 1
-        """)).fetchall()
-
-    return {(row[0], row[1]) for row in result}
-
-
 def get_bulk_existing_target(existing):
     """Target jadwal existing untuk cek duplikat. Selain kelas/booster tetap ("KELOMPOK", id_kelompok) seperti sebelumnya."""
 
@@ -437,9 +398,6 @@ def get_bulk_existing_target(existing):
 
     if existing.get("id_booster") is not None:
         return ("BOOSTER", existing["id_booster"])
-
-    if existing.get("id_booster_kelompok") is not None:
-        return ("BOOSTER_KELOMPOK", existing["id_booster_kelompok"])
 
     return ("KELOMPOK", existing["id_kelompok"])
 
@@ -505,7 +463,6 @@ def get_existing_jadwal_for_bulk():
                 id_paketkelas,
                 id_kelompok,
                 id_booster,
-                id_booster_kelompok,
                 id_mentor,
                 type_pertemuan,
                 COALESCE(tanggal_reschedule, tanggal) AS tanggal,
@@ -564,8 +521,7 @@ def get_bulk_jadwal_template():
         "catatan",
         "type_pertemuan",
         "nama_kelompok",
-        "nama_booster",
-        "nama_kelompok_booster"
+        "nama_booster"
     ]
 
     example_data = [
@@ -619,10 +575,9 @@ def get_bulk_jadwal_template():
             "waktu_mulai": "13:00",
             "waktu_selesai": "15:00",
             "topik": "Farmasi Klinis",
-            "catatan": "Kelompok booster, OFFLINE (isi nama_booster & nama_kelompok_booster)",
+            "catatan": "Booster OFFLINE (isi nama_booster)",
             "type_pertemuan": "OFFLINE",
-            "nama_booster": "Booster Intensif",
-            "nama_kelompok_booster": "Kelompok 1"
+            "nama_booster": "Booster Intensif"
         }
     ]
 
@@ -788,18 +743,7 @@ def validate_bulk_jadwal(file, filename, id_user):
 
         # Kolom booster opsional
         has_booster_column = "nama_booster" in df.columns
-        has_booster_kelompok_column = "nama_kelompok_booster" in df.columns
         booster_mapping = get_bulk_booster_mapping() if has_booster_column else {}
-        booster_kelompok_mapping = (
-            get_bulk_booster_kelompok_mapping()
-            if has_booster_kelompok_column
-            else {}
-        )
-        mentor_booster_mapping = (
-            get_bulk_mentor_booster_mapping()
-            if has_booster_column
-            else set()
-        )
 
         # Index jadwal existing per mentor + tanggal efektif
         existing_jadwal_index = {}
@@ -862,12 +806,6 @@ def validate_bulk_jadwal(file, filename, id_user):
                 else None
             )
 
-            nama_kelompok_booster_raw = (
-                row.get("nama_kelompok_booster")
-                if has_booster_kelompok_column
-                else None
-            )
-
             # ------------------------------------------------------------ #
             # NORMALIZE
             # ------------------------------------------------------------ #
@@ -875,7 +813,6 @@ def validate_bulk_jadwal(file, filename, id_user):
             nama_kelas_key = normalize_text(nama_kelas_raw)
             nama_kelompok_key = normalize_text(nama_kelompok_raw)
             nama_booster_key = normalize_text(nama_booster_raw)
-            nama_kelompok_booster_key = normalize_text(nama_kelompok_booster_raw)
             mentor_key = normalize_text(mentor_raw)
             type_pertemuan = normalize_type_pertemuan(
                 type_pertemuan_raw
@@ -888,16 +825,6 @@ def validate_bulk_jadwal(file, filename, id_user):
             id_paketkelas = None
             id_kelompok = None
             id_booster = None
-            id_booster_kelompok = None
-            # booster induk (dipakai cek mentor), terisi untuk BOOSTER & BOOSTER_KELOMPOK
-            id_booster_induk = None
-
-            if nama_kelompok_booster_key and not nama_booster_key:
-                row_errors.append({
-                    "field": "nama_kelompok_booster",
-                    "value": nama_kelompok_booster_raw,
-                    "message": "nama_booster wajib diisi untuk kelompok booster"
-                })
 
             if nama_booster_key and (nama_kelas_key or nama_kelompok_key):
                 row_errors.append({
@@ -934,28 +861,7 @@ def validate_bulk_jadwal(file, filename, id_user):
                     })
 
                 else:
-                    id_booster_induk = booster_ids[0]
-
-                    if nama_kelompok_booster_key:
-                        bk_ids = booster_kelompok_mapping.get(
-                            (id_booster_induk, nama_kelompok_booster_key),
-                            []
-                        )
-
-                        if len(bk_ids) != 1:
-                            row_errors.append({
-                                "field": "nama_kelompok_booster",
-                                "value": nama_kelompok_booster_raw,
-                                "message": (
-                                    f'Kelompok booster tidak ditemukan '
-                                    f'pada booster "{nama_booster_raw}"'
-                                )
-                            })
-                        else:
-                            id_booster_kelompok = bk_ids[0]
-
-                    else:
-                        id_booster = id_booster_induk
+                    id_booster = booster_ids[0]
 
             elif nama_kelas_key and nama_kelompok_key:
                 row_errors.append({
@@ -1095,24 +1001,6 @@ def validate_bulk_jadwal(file, filename, id_user):
                         )
                     })
 
-            # ------------------------------------------------------------ #
-            # RELASI MENTOR - BOOSTER
-            # ------------------------------------------------------------ #
-
-            if (
-                id_mentor is not None
-                and id_booster_induk is not None
-                and (id_mentor, id_booster_induk) not in mentor_booster_mapping
-            ):
-                row_errors.append({
-                    "field": "mentor",
-                    "value": mentor_raw,
-                    "message": (
-                        f'Mentor "{mentor_raw}" '
-                        f'tidak terdaftar pada booster '
-                        f'"{nama_booster_raw}"'
-                    )
-                })
 
             # ------------------------------------------------------------ #
             # DATE
@@ -1196,20 +1084,6 @@ def validate_bulk_jadwal(file, filename, id_user):
                     )
                 })
 
-            if (
-                type_pertemuan == "ONLINE"
-                and nama_booster_key
-                and nama_kelompok_booster_key
-            ):
-                row_errors.append({
-                    "field": "nama_kelompok_booster",
-                    "value": nama_kelompok_booster_raw,
-                    "message": (
-                        "Pertemuan ONLINE tidak bisa untuk kelompok booster, "
-                        "kosongkan nama_kelompok_booster"
-                    )
-                })
-
             # ------------------------------------------------------------ #
             # DUPLICATE / CONFLICT
             # ------------------------------------------------------------ #
@@ -1221,8 +1095,6 @@ def validate_bulk_jadwal(file, filename, id_user):
                 target = ("KELOMPOK", id_kelompok)
             elif id_booster is not None:
                 target = ("BOOSTER", id_booster)
-            elif id_booster_kelompok is not None:
-                target = ("BOOSTER_KELOMPOK", id_booster_kelompok)
             else:
                 target = None
 
@@ -1441,16 +1313,10 @@ def validate_bulk_jadwal(file, filename, id_user):
                     None
                     if not nama_booster_key
                     else str(nama_booster_raw).strip()
-                    + (
-                        f" / {str(nama_kelompok_booster_raw).strip()}"
-                        if nama_kelompok_booster_key
-                        else ""
-                    )
                 ),
                 "id_paketkelas": id_paketkelas,
                 "id_kelompok": id_kelompok,
                 "id_booster": id_booster,
-                "id_booster_kelompok": id_booster_kelompok,
                 "id_mentor": id_mentor,
                 "tanggal": tanggal,
                 "waktu_mulai": waktu_mulai,
@@ -1500,13 +1366,13 @@ def validate_bulk_jadwal(file, filename, id_user):
                         id_import, row_number, nama_kelas_raw, mentor_raw, tanggal_raw, waktu_mulai_raw, 
                         waktu_selesai_raw, topik_raw, catatan_raw, type_pertemuan_raw, kelompok_raw, id_paketkelas, 
                         id_kelompok, id_mentor, tanggal, waktu_mulai, waktu_selesai, type_pertemuan, 
-                        status, error_message, created_at, booster_raw, id_booster, id_booster_kelompok
+                        status, error_message, created_at, booster_raw, id_booster
                     )
                     VALUES (
                         :id_import, :row_number, :nama_kelas_raw, :mentor_raw, :tanggal_raw, :waktu_mulai_raw, 
                         :waktu_selesai_raw, :topik_raw, :catatan_raw, :type_pertemuan_raw, :kelompok_raw, :id_paketkelas, 
                         :id_kelompok, :id_mentor, :tanggal, :waktu_mulai, :waktu_selesai, :type_pertemuan, 
-                        :status, CAST(:error_message AS JSONB), :created_at, :booster_raw, :id_booster, :id_booster_kelompok
+                        :status, CAST(:error_message AS JSONB), :created_at, :booster_raw, :id_booster
                     )
                 """), {
                     "id_import": import_id,
@@ -1535,7 +1401,6 @@ def validate_bulk_jadwal(file, filename, id_user):
                 "id_kelompok": detail["id_kelompok"],
                 "nama_booster": detail["booster_raw"],
                 "id_booster": detail["id_booster"],
-                "id_booster_kelompok": detail["id_booster_kelompok"],
                 "id_mentor": detail["id_mentor"],
                 "tanggal": (
                     detail["tanggal"].isoformat()
@@ -1600,7 +1465,7 @@ def get_bulk_jadwal_import(import_id):
                     id_detail, row_number, nama_kelas_raw, mentor_raw, tanggal_raw, waktu_mulai_raw, waktu_selesai_raw, 
                     topik_raw, catatan_raw, type_pertemuan_raw, kelompok_raw, id_paketkelas, id_kelompok, id_mentor, 
                     tanggal, waktu_mulai, waktu_selesai, type_pertemuan, status, error_message,
-                    booster_raw, id_booster, id_booster_kelompok
+                    booster_raw, id_booster
                 FROM jadwal_import_detail
                 WHERE id_import = :id_import
                 ORDER BY row_number ASC
@@ -1667,7 +1532,7 @@ def commit_bulk_jadwal(import_id, id_user):
             details = conn.execute(text("""
                 SELECT
                     id_detail, row_number, id_paketkelas, id_kelompok, id_mentor, topik_raw, catatan_raw, tanggal, 
-                    waktu_mulai, waktu_selesai, type_pertemuan, status, id_booster, id_booster_kelompok
+                    waktu_mulai, waktu_selesai, type_pertemuan, status, id_booster
                 FROM jadwal_import_detail
                 WHERE id_import = :id_import
                 ORDER BY row_number ASC
@@ -1691,7 +1556,7 @@ def commit_bulk_jadwal(import_id, id_user):
                     )
 
                 jumlah_target = sum(
-                    1 for key in ("id_paketkelas", "id_kelompok", "id_booster", "id_booster_kelompok")
+                    1 for key in ("id_paketkelas", "id_kelompok", "id_booster")
                     if detail[key]
                 )
 
@@ -1743,20 +1608,19 @@ def commit_bulk_jadwal(import_id, id_user):
                     INSERT INTO jadwal_kelas (
                         id_paketkelas, id_kelompok, id_mentor, topik, catatan, tanggal, waktu_mulai, 
                         waktu_selesai, type_pertemuan, status, created_by, created_at, updated_by, updated_at,
-                        id_booster, id_booster_kelompok
+                        id_booster
                     )
                     VALUES (
                         :id_paketkelas, :id_kelompok, :id_mentor, :topik, :catatan, :tanggal, :waktu_mulai, 
                         :waktu_selesai, :type_pertemuan, 1, :created_by, :created_at, :updated_by, :updated_at,
-                        :id_booster, :id_booster_kelompok
+                        :id_booster
                     )
                     RETURNING id_jadwal
                 """), {
                     "id_paketkelas": detail["id_paketkelas"],
                     "id_kelompok": detail["id_kelompok"],
                     "id_booster": detail["id_booster"],
-                    "id_booster_kelompok": detail["id_booster_kelompok"],
-                    "id_mentor": detail["id_mentor"],
+                        "id_mentor": detail["id_mentor"],
                     "topik": detail["topik_raw"],
                     "catatan": detail["catatan_raw"],
                     "tanggal": detail["tanggal"],

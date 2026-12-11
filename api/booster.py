@@ -12,18 +12,12 @@ from .query.q_booster import (
     insert_booster, update_booster, delete_booster,
     get_peserta_booster, get_peserta_tersedia_booster, assign_peserta_booster,
     get_booster_peserta_by_id, delete_booster_peserta,
-    is_nama_booster_kelompok_exists, has_upcoming_jadwal_booster_kelompok,
-    get_all_booster_kelompok, get_booster_kelompok_by_id, insert_booster_kelompok,
-    update_booster_kelompok, delete_booster_kelompok, get_anggota_booster_kelompok,
-    get_peserta_tersedia_booster_kelompok, assign_peserta_booster_kelompok,
-    delete_booster_kelompok_peserta,
-    get_booster_mentor, get_booster_modul, assign_booster_relasi,
+    get_booster_modul, assign_booster_relasi,
     get_active_booster_relasi_ids, delete_booster_relasi,
     import_bulk_booster, build_template_booster,
-    get_booster_by_mentor, is_mentor_of_booster,
+    get_booster_by_mentor,
     get_booster_tryout, is_valid_tryout, is_tryout_dipakai_kelas
 )
-from .query.q_jadwal import is_valid_mentor
 from .query.q_materi import is_valid_modul
 
 
@@ -274,7 +268,7 @@ class BoosterResource(Resource):
 
     @role_required("admin")
     def delete(self, id_booster):
-        """Akses: admin, Soft delete booster beserta peserta, kelompok, mentor, dan modulnya"""
+        """Akses: admin, Soft delete booster beserta peserta, modul, dan tryout-nya"""
 
         try:
             if not get_booster_by_id(id_booster):
@@ -332,7 +326,7 @@ class BoosterPesertaResource(Resource):
     @role_required("admin")
     @booster_ns.expect(assign_peserta_booster_model)
     def post(self, id_booster):
-        """Akses: admin, Assign/pindahkan peserta ke booster. Peserta di booster lain pada batch yang sama akan dipindahkan (kelompok booster lamanya ikut dilepas). Body: { "id_peserta": [1,2,3] }"""
+        """Akses: admin, Assign/pindahkan peserta ke booster. Peserta di booster lain pada batch yang sama akan dipindahkan. Body: { "id_peserta": [1,2,3] }"""
 
         data = request.get_json(silent=True)
 
@@ -389,7 +383,7 @@ class BoosterPesertaDetailResource(Resource):
 
     @role_required("admin")
     def delete(self, id_booster_peserta):
-        """Akses: admin, Mengeluarkan peserta dari booster (soft delete, termasuk kelompok booster-nya)"""
+        """Akses: admin, Mengeluarkan peserta dari booster (soft delete)"""
 
         try:
             if not get_booster_peserta_by_id(id_booster_peserta):
@@ -407,16 +401,8 @@ class BoosterPesertaDetailResource(Resource):
 
 
 # ============================================================================ #
-#                     #ANCHOR - HELPER LIST ID (KELOMPOK/MENTOR/MODUL)         #
+#                     #ANCHOR - HELPER LIST ID (MODUL/TRYOUT)          #
 # ============================================================================ #
-
-booster_kelompok_model = booster_ns.model("BoosterKelompok", {
-    "nama_kelompok": fields.String(required=True, description="Nama kelompok booster", example="Kelompok Booster 1")
-})
-
-booster_mentor_model = booster_ns.model("BoosterMentor", {
-    "id_mentor": fields.List(fields.Integer, required=True, example=[10, 11])
-})
 
 booster_modul_model = booster_ns.model("BoosterModul", {
     "id_modul": fields.List(fields.Integer, required=True, example=[5, 6])
@@ -436,252 +422,14 @@ def parse_id_list(data, key):
         return None, ({"status": "error", "message": f"Seluruh {key} harus berupa angka"}, 400)
 
 
-def parse_nama_kelompok(data):
-    nama = str((data or {}).get("nama_kelompok") or "").strip()
-
-    if not nama:
-        return None, ({"status": "error", "message": "nama_kelompok wajib diisi"}, 400)
-
-    if len(nama) > 100:
-        return None, ({"status": "error", "message": "nama_kelompok maksimal 100 karakter"}, 400)
-
-    return nama, None
 
 
 
 # ============================================================================ #
-#                     #ANCHOR - KELOMPOK BOOSTER BY ADMIN                      #
-# ============================================================================ #
-
-@booster_ns.route("/<int:id_booster>/kelompok")
-class BoosterKelompokListResource(Resource):
-
-    @role_required("admin")
-    def get(self, id_booster):
-        """Akses: admin, List kelompok pada booster"""
-
-        try:
-            if not get_booster_by_id(id_booster):
-                return {"status": "error", "message": "Booster tidak ditemukan"}, 404
-
-            result = get_all_booster_kelompok(id_booster)
-
-            return {"status": "success", "data": result, "meta": {"total": len(result)}}, 200
-
-        except SQLAlchemyError as e:
-            print(f"[GET /booster/{id_booster}/kelompok] Error: {e}")
-            return {"status": "error", "message": "Internal server error"}, 500
-
-
-    @role_required("admin")
-    @booster_ns.expect(booster_kelompok_model)
-    def post(self, id_booster):
-        """Akses: admin, Membuat kelompok pada booster"""
-
-        nama, error = parse_nama_kelompok(request.get_json(silent=True))
-
-        if error:
-            return error
-
-        try:
-            if not get_booster_by_id(id_booster):
-                return {"status": "error", "message": "Booster tidak ditemukan"}, 404
-
-            if is_nama_booster_kelompok_exists(id_booster, nama):
-                return {"status": "error", "message": "Nama kelompok sudah digunakan pada booster ini"}, 409
-
-            result = insert_booster_kelompok(id_booster, nama)
-
-            if not result:
-                return {"status": "error", "message": "Gagal membuat kelompok booster"}, 400
-
-            return {"status": "success", "message": "Kelompok booster berhasil dibuat", "data": result}, 201
-
-        except SQLAlchemyError as e:
-            print(f"[POST /booster/{id_booster}/kelompok] Error: {e}")
-            return {"status": "error", "message": "Internal server error"}, 500
-
-
-
-@booster_ns.route("/kelompok/<int:id_booster_kelompok>")
-class BoosterKelompokResource(Resource):
-
-    @role_required("admin")
-    def get(self, id_booster_kelompok):
-        """Akses: admin, Detail kelompok booster beserta anggotanya"""
-
-        try:
-            kelompok = get_booster_kelompok_by_id(id_booster_kelompok)
-
-            if not kelompok:
-                return {"status": "error", "message": "Kelompok booster tidak ditemukan"}, 404
-
-            anggota = get_anggota_booster_kelompok(id_booster_kelompok)
-
-            return {
-                "status": "success",
-                "data": {**kelompok, "jumlah_anggota": len(anggota), "anggota": anggota}
-            }, 200
-
-        except SQLAlchemyError as e:
-            print(f"[GET /booster/kelompok/{id_booster_kelompok}] Error: {e}")
-            return {"status": "error", "message": "Internal server error"}, 500
-
-
-    @role_required("admin")
-    @booster_ns.expect(booster_kelompok_model)
-    def put(self, id_booster_kelompok):
-        """Akses: admin, Mengubah nama kelompok booster"""
-
-        nama, error = parse_nama_kelompok(request.get_json(silent=True))
-
-        if error:
-            return error
-
-        try:
-            kelompok = get_booster_kelompok_by_id(id_booster_kelompok)
-
-            if not kelompok:
-                return {"status": "error", "message": "Kelompok booster tidak ditemukan"}, 404
-
-            if is_nama_booster_kelompok_exists(kelompok["id_booster"], nama, exclude_id=id_booster_kelompok):
-                return {"status": "error", "message": "Nama kelompok sudah digunakan pada booster ini"}, 409
-
-            result = update_booster_kelompok(id_booster_kelompok, nama)
-
-            if not result:
-                return {"status": "error", "message": "Gagal mengubah kelompok booster"}, 400
-
-            return {"status": "success", "message": "Kelompok booster berhasil diubah", "data": result}, 200
-
-        except SQLAlchemyError as e:
-            print(f"[PUT /booster/kelompok/{id_booster_kelompok}] Error: {e}")
-            return {"status": "error", "message": "Internal server error"}, 500
-
-
-    @role_required("admin")
-    def delete(self, id_booster_kelompok):
-        """Akses: admin, Soft delete kelompok booster beserta anggotanya"""
-
-        try:
-            if not get_booster_kelompok_by_id(id_booster_kelompok):
-                return {"status": "error", "message": "Kelompok booster tidak ditemukan"}, 404
-
-            if has_upcoming_jadwal_booster_kelompok(id_booster_kelompok):
-                return {
-                    "status": "error",
-                    "message": "Kelompok booster tidak dapat dihapus karena masih memiliki jadwal aktif yang akan datang"
-                }, 400
-
-            if not delete_booster_kelompok(id_booster_kelompok):
-                return {"status": "error", "message": "Gagal menghapus kelompok booster"}, 400
-
-            return {"status": "success", "message": "Kelompok booster berhasil dihapus"}, 200
-
-        except SQLAlchemyError as e:
-            print(f"[DELETE /booster/kelompok/{id_booster_kelompok}] Error: {e}")
-            return {"status": "error", "message": "Internal server error"}, 500
-
-
-
-@booster_ns.route("/kelompok/<int:id_booster_kelompok>/peserta-tersedia")
-class BoosterKelompokPesertaTersediaResource(Resource):
-
-    @role_required("admin")
-    @booster_ns.expect(booster_peserta_tersedia_parser)
-    def get(self, id_booster_kelompok):
-        """Akses: admin, Peserta booster yang bukan anggota kelompok ini (beserta kelompok booster saat ini, jika ada)"""
-
-        try:
-            kelompok = get_booster_kelompok_by_id(id_booster_kelompok)
-
-            if not kelompok:
-                return {"status": "error", "message": "Kelompok booster tidak ditemukan"}, 404
-
-            search = booster_peserta_tersedia_parser.parse_args().get("search")
-            result = get_peserta_tersedia_booster_kelompok(kelompok["id_booster"], id_booster_kelompok, search)
-
-            return {"status": "success", "data": result, "meta": {"total": len(result)}}, 200
-
-        except SQLAlchemyError as e:
-            print(f"[GET /booster/kelompok/{id_booster_kelompok}/peserta-tersedia] Error: {e}")
-            return {"status": "error", "message": "Internal server error"}, 500
-
-
-
-@booster_ns.route("/kelompok/<int:id_booster_kelompok>/peserta")
-class BoosterKelompokPesertaResource(Resource):
-
-    @role_required("admin")
-    @booster_ns.expect(assign_peserta_booster_model)
-    def post(self, id_booster_kelompok):
-        """Akses: admin, Assign/pindahkan peserta booster ke kelompok ini. Peserta di kelompok lain pada booster yang sama akan dipindahkan. Body: { "id_peserta": [1,2,3] }"""
-
-        list_id_peserta, error = parse_id_list(request.get_json(silent=True), "id_peserta")
-
-        if error:
-            return error
-
-        try:
-            kelompok = get_booster_kelompok_by_id(id_booster_kelompok)
-
-            if not kelompok:
-                return {"status": "error", "message": "Kelompok booster tidak ditemukan"}, 404
-
-            result = assign_peserta_booster_kelompok(id_booster_kelompok, kelompok["id_booster"], list_id_peserta)
-
-            if not result:
-                return {"status": "error", "message": "Gagal menambahkan peserta ke kelompok booster"}, 400
-
-            if result.get("status") == "INVALID":
-                return {
-                    "status": "error",
-                    "message": "Sebagian peserta tidak dapat dimasukkan ke kelompok booster",
-                    "data": {"errors": result.get("errors", [])}
-                }, 422
-
-            return {
-                "status": "success",
-                "message": "Peserta berhasil ditambahkan ke kelompok booster",
-                "data": {
-                    "id_booster_kelompok": id_booster_kelompok,
-                    "inserted_rows": result.get("inserted_rows", 0),
-                    "moved_rows": result.get("moved_rows", 0),
-                    "reactivated_rows": result.get("reactivated_rows", 0)
-                }
-            }, 201
-
-        except SQLAlchemyError as e:
-            print(f"[POST /booster/kelompok/{id_booster_kelompok}/peserta] Error: {e}")
-            return {"status": "error", "message": "Internal server error"}, 500
-
-
-
-@booster_ns.route("/kelompok/peserta/<int:id_booster_kelompok_peserta>")
-class BoosterKelompokPesertaDetailResource(Resource):
-
-    @role_required("admin")
-    def delete(self, id_booster_kelompok_peserta):
-        """Akses: admin, Mengeluarkan peserta dari kelompok booster (soft delete)"""
-
-        try:
-            if not delete_booster_kelompok_peserta(id_booster_kelompok_peserta):
-                return {"status": "error", "message": "Data anggota kelompok booster tidak ditemukan"}, 404
-
-            return {"status": "success", "message": "Peserta berhasil dikeluarkan dari kelompok booster"}, 200
-
-        except SQLAlchemyError as e:
-            print(f"[DELETE /booster/kelompok/peserta/{id_booster_kelompok_peserta}] Error: {e}")
-            return {"status": "error", "message": "Internal server error"}, 500
-
-
-
-# ============================================================================ #
-#                     #ANCHOR - MENTOR & MODUL BOOSTER BY ADMIN                #
+#                     #ANCHOR - MODUL & TRYOUT BOOSTER BY ADMIN                #
 # ============================================================================ #
 
 BOOSTER_RELASI_API = {
-    "mentor": {"key": "id_mentor", "label": "Mentor", "get": get_booster_mentor, "valid": is_valid_mentor},
     "modul": {"key": "id_modul", "label": "Modul", "get": get_booster_modul, "valid": is_valid_modul},
     # conflict: tryout booster harus khusus (tidak sedang dipakai kelas reguler)
     "tryout": {"key": "id_tryout", "label": "Tryout", "get": get_booster_tryout, "valid": is_valid_tryout,
@@ -763,21 +511,6 @@ def delete_relasi(jenis, id_relasi):
 
 
 
-@booster_ns.route("/<int:id_booster>/mentor")
-class BoosterMentorResource(Resource):
-
-    @role_required("admin")
-    def get(self, id_booster):
-        """Akses: admin, List mentor booster"""
-        return list_relasi("mentor", id_booster)
-
-    @role_required("admin")
-    @booster_ns.expect(booster_mentor_model)
-    def post(self, id_booster):
-        """Akses: admin, Tambah mentor ke booster. Body: { "id_mentor": [10, 11] }"""
-        return assign_relasi("mentor", id_booster)
-
-
 
 # Data peserta untuk mentor tanpa email & no_hp (kontak hanya untuk admin)
 _PESERTA_FIELD_MENTOR = ("id_peserta", "nama", "nickname", "nama_kelas")
@@ -792,7 +525,7 @@ class BoosterMentorSayaResource(Resource):
 
     @role_required("mentor")
     def get(self):
-        """Akses: mentor, Daftar booster yang diampu mentor yang login"""
+        """Akses: mentor, Daftar booster aktif (semua mentor bisa mengajar di booster)"""
 
         try:
             data = get_booster_by_mentor(int(get_jwt_identity()))
@@ -808,22 +541,14 @@ class BoosterMentorSayaDetailResource(Resource):
 
     @role_required("mentor")
     def get(self, id_booster):
-        """Akses: mentor, Detail booster yang diampu: peserta, kelompok beserta anggota, dan modul"""
+        """Akses: mentor, Detail booster: peserta dan modul"""
 
         try:
-            # 404 juga untuk booster milik mentor lain, agar keberadaannya tidak terbuka
-            if not is_mentor_of_booster(int(get_jwt_identity()), id_booster):
-                return {"status": "error", "message": "Booster tidak ditemukan"}, 404
-
             booster = get_booster_by_id(id_booster)
             if not booster:
                 return {"status": "error", "message": "Booster tidak ditemukan"}, 404
 
             peserta = _peserta_untuk_mentor(get_peserta_booster(id_booster))
-            kelompok = [
-                {**k, "anggota": _peserta_untuk_mentor(get_anggota_booster_kelompok(k["id_booster_kelompok"]))}
-                for k in get_all_booster_kelompok(id_booster)
-            ]
             modul = [
                 {k: m[k] for k in ("id_booster_modul", "id_modul", "judul", "deskripsi", "visibility")}
                 for m in get_booster_modul(id_booster)
@@ -835,7 +560,6 @@ class BoosterMentorSayaDetailResource(Resource):
                     **booster,
                     "jumlah_peserta": len(peserta),
                     "peserta": peserta,
-                    "kelompok": kelompok,
                     "modul": modul,
                 }
             }, 200
@@ -843,15 +567,6 @@ class BoosterMentorSayaDetailResource(Resource):
         except SQLAlchemyError as e:
             print(f"[GET /booster/mentor/me/{id_booster}] Error: {e}")
             return {"status": "error", "message": "Internal server error"}, 500
-
-
-@booster_ns.route("/mentor/<int:id_booster_mentor>")
-class BoosterMentorDetailResource(Resource):
-
-    @role_required("admin")
-    def delete(self, id_booster_mentor):
-        """Akses: admin, Mengeluarkan mentor dari booster (soft delete)"""
-        return delete_relasi("mentor", id_booster_mentor)
 
 
 
@@ -914,7 +629,7 @@ bulk_import_booster_parser.add_argument("id_batch", type=int, location="form", r
 bulk_import_booster_parser.add_argument("dry_run", type=inputs.boolean, location="form", required=False, default=False, help="true = hanya validasi & preview")
 
 bulk_template_booster_parser = booster_ns.parser()
-bulk_template_booster_parser.add_argument("id_batch", type=int, required=False, location="args", help="Jika diisi, template berisi daftar booster & kelompok pada batch tsb")
+bulk_template_booster_parser.add_argument("id_batch", type=int, required=False, location="args", help="Jika diisi, template berisi daftar booster pada batch tsb")
 bulk_template_booster_parser.add_argument("format", type=str, required=False, default="xlsx", choices=("xlsx", "csv"), location="args", help="xlsx (default) atau csv")
 
 
@@ -927,9 +642,9 @@ class BoosterBulkImportResource(Resource):
         """
         Akses: admin
 
-        Import peserta booster (dan kelompok booster, opsional) via CSV/XLSX.
+        Import peserta booster via CSV/XLSX.
 
-        - Kolom: nama_booster (wajib), nama_kelompok (opsional), email (wajib)
+        - Kolom: nama_booster (wajib), email (wajib)
         - Jika ada satu baris error -> tidak ada data yang disimpan
         - dry_run=true -> hanya validasi & preview
         """
@@ -990,7 +705,7 @@ class BoosterBulkImportResource(Resource):
                 "data": {
                     "dry_run": False,
                     **{k: result.get(k) for k in (
-                        "total_rows", "inserted_rows", "inserted_booster_rows", "inserted_kelompok_rows",
+                        "total_rows", "inserted_rows", "inserted_booster_rows",
                         "skipped_rows", "per_booster", "skipped"
                     )}
                 }

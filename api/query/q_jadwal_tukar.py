@@ -79,10 +79,8 @@ def _fetch_group_rows(conn, id_mentor, tanggal, waktu_mulai, waktu_selesai, lock
             j.id_kelompok,
             kb.nama_kelompok,
             j.id_booster,
-            j.id_booster_kelompok,
             bs.id_booster AS id_booster_induk,
             bs.nama_booster,
-            bsk.nama_kelompok AS nama_booster_kelompok,
             j.topik,
             j.type_pertemuan,
             {EFF_TANGGAL} AS tanggal_efektif,
@@ -91,8 +89,7 @@ def _fetch_group_rows(conn, id_mentor, tanggal, waktu_mulai, waktu_selesai, lock
         FROM jadwal_kelas j
         LEFT JOIN paketkelas pk ON pk.id_paketkelas = j.id_paketkelas
         LEFT JOIN kelompok_belajar kb ON kb.id_kelompok = j.id_kelompok
-        LEFT JOIN booster_kelompok bsk ON bsk.id_booster_kelompok = j.id_booster_kelompok
-        LEFT JOIN booster bs ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
+        LEFT JOIN booster bs ON bs.id_booster = j.id_booster
         WHERE j.id_mentor = :id_mentor
           AND j.status = 1
           AND {EFF_TANGGAL} = :tanggal
@@ -281,23 +278,6 @@ def _mentor_missing_kelas(conn, id_mentor, paketkelas_list):
     return [p for p in paketkelas_list if p not in terdaftar]
 
 
-def _mentor_missing_booster(conn, id_mentor, booster_list):
-    """Return daftar id_booster yang mentor TIDAK terdaftar."""
-
-    if not booster_list:
-        return []
-
-    terdaftar = set(conn.execute(text("""
-        SELECT id_booster
-        FROM booster_mentor
-        WHERE id_mentor = :id_mentor
-          AND status = 1
-          AND id_booster = ANY(:ids)
-    """), {"id_mentor": id_mentor, "ids": list(booster_list)}).scalars().all())
-
-    return [b for b in booster_list if b not in terdaftar]
-
-
 def _mentor_has_conflict(conn, id_mentor, slot, exclude_ids):
     """Cek mentor punya jadwal aktif lain yang beririsan dengan slot."""
 
@@ -351,18 +331,6 @@ def _validate_pair(conn, asal, tujuan, now, exclude_request=None, check_pending=
     if missing:
         raise TukarError(
             f"Mentor {asal.get('nama_mentor') or asal['id_mentor']} tidak terdaftar pada kelas grup tujuan",
-            403,
-        )
-
-    if _mentor_missing_booster(conn, tujuan["id_mentor"], asal.get("booster_list", [])):
-        raise TukarError(
-            f"Mentor {tujuan.get('nama_mentor') or tujuan['id_mentor']} tidak terdaftar pada booster grup asal",
-            403,
-        )
-
-    if _mentor_missing_booster(conn, asal["id_mentor"], tujuan.get("booster_list", [])):
-        raise TukarError(
-            f"Mentor {asal.get('nama_mentor') or asal['id_mentor']} tidak terdaftar pada booster grup tujuan",
             403,
         )
 
@@ -482,11 +450,8 @@ def _get_jadwal_detail_list(conn, ids):
             kb.nama_kelompok,
             j.id_booster,
             bs.nama_booster,
-            j.id_booster_kelompok,
-            bsk.nama_kelompok AS nama_booster_kelompok,
             CASE
                 WHEN j.id_booster IS NOT NULL THEN 'BOOSTER'
-                WHEN j.id_booster_kelompok IS NOT NULL THEN 'BOOSTER_KELOMPOK'
                 WHEN j.id_kelompok IS NOT NULL THEN 'KELOMPOK'
                 ELSE 'KELAS'
             END AS target_type,
@@ -501,8 +466,7 @@ def _get_jadwal_detail_list(conn, ids):
         LEFT JOIN users u ON u.id_user = j.id_mentor
         LEFT JOIN paketkelas pk ON pk.id_paketkelas = j.id_paketkelas
         LEFT JOIN kelompok_belajar kb ON kb.id_kelompok = j.id_kelompok
-        LEFT JOIN booster_kelompok bsk ON bsk.id_booster_kelompok = j.id_booster_kelompok
-        LEFT JOIN booster bs ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
+        LEFT JOIN booster bs ON bs.id_booster = j.id_booster
         WHERE j.id_jadwal IN :ids
         ORDER BY j.id_jadwal
     """).bindparams(bindparam("ids", expanding=True))
@@ -618,7 +582,6 @@ def get_kandidat_tukar(id_mentor, id_jadwal, tanggal=None, filter_mentor=None, s
                     OR pk.nama_kelas ILIKE :search
                     OR kb.nama_kelompok ILIKE :search
                     OR bs.nama_booster ILIKE :search
-                    OR bsk.nama_kelompok ILIKE :search
                 )
             """
             params["search"] = f"%{search.strip()}%"
@@ -650,8 +613,7 @@ def get_kandidat_tukar(id_mentor, id_jadwal, tanggal=None, filter_mentor=None, s
                 JOIN users u ON u.id_user = j.id_mentor
                 LEFT JOIN paketkelas pk ON pk.id_paketkelas = j.id_paketkelas
                 LEFT JOIN kelompok_belajar kb ON kb.id_kelompok = j.id_kelompok
-                LEFT JOIN booster_kelompok bsk ON bsk.id_booster_kelompok = j.id_booster_kelompok
-                LEFT JOIN booster bs ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
+                LEFT JOIN booster bs ON bs.id_booster = j.id_booster
                 WHERE j.status = 1
                   AND j.id_mentor <> :me
                   AND {EFF_TANGGAL} BETWEEN :start_date AND :end_date
@@ -702,23 +664,7 @@ def get_kandidat_tukar(id_mentor, id_jadwal, tanggal=None, filter_mentor=None, s
               )
 
 
-              -- terdaftar di semua booster grup asal
-              AND NOT EXISTS (
-                  SELECT 1 FROM unnest(CAST(:bs_asal AS integer[])) AS b(id_booster)
-                  WHERE NOT EXISTS (
-                      SELECT 1 FROM booster_mentor bm
-                      WHERE bm.id_mentor = g.id_mentor AND bm.status = 1 AND bm.id_booster = b.id_booster
-                  )
-              )
 
-              -- mentor asal terdaftar di semua booster grup kandidat
-              AND NOT EXISTS (
-                  SELECT 1 FROM unnest(g.bss) AS b(id_booster)
-                  WHERE NOT EXISTS (
-                      SELECT 1 FROM booster_mentor bm
-                      WHERE bm.id_mentor = :me AND bm.status = 1 AND bm.id_booster = b.id_booster
-                  )
-              )
 
               -- mentor kandidat tidak bentrok di slot asal
               AND NOT EXISTS (
@@ -752,7 +698,6 @@ def get_kandidat_tukar(id_mentor, id_jadwal, tanggal=None, filter_mentor=None, s
                 "nama_kelas": d["nama_kelas"],
                 "nama_kelompok": d["nama_kelompok"],
                 "nama_booster": d["nama_booster"],
-                "nama_booster_kelompok": d["nama_booster_kelompok"],
                 "topik": d["topik"],
                 "type_pertemuan": d["type_pertemuan"],
             }
@@ -833,14 +778,6 @@ def get_kandidat_mentor_pindah(id_mentor, id_jadwal, search=None):
               ) = :n_pks_asal
 
 
-              -- terdaftar di semua booster grup asal
-              AND NOT EXISTS (
-                  SELECT 1 FROM unnest(CAST(:bs_asal AS integer[])) AS b(id_booster)
-                  WHERE NOT EXISTS (
-                      SELECT 1 FROM booster_mentor bm
-                      WHERE bm.id_mentor = u.id_user AND bm.status = 1 AND bm.id_booster = b.id_booster
-                  )
-              )
 
               -- tidak bentrok di slot asal
               AND NOT EXISTS (

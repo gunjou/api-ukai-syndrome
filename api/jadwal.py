@@ -11,7 +11,7 @@ from .utils.config import get_wib
 from .utils.decorator import role_required
 from .query.q_jadwal import *
 from .query.q_jadwal_bulk import *
-from .query.q_booster import get_booster_by_id, get_booster_kelompok_by_id, is_mentor_of_booster
+from .query.q_booster import get_booster_by_id
 
 
 jadwal_ns = Namespace("jadwal", description="Manajemen Jadwal Kelas")
@@ -55,7 +55,6 @@ jadwal_v2_model = jadwal_ns.model("JadwalV2", {
     "id_kelompok": fields.Integer(required=False, description="ID kelompok belajar (khusus OFFLINE)"),
     "id_mentorship": fields.Integer(required=False, description="ID kelas private / mentorship (ONLINE/OFFLINE)"),
     "id_booster": fields.Integer(required=False, description="ID booster, seluruh peserta booster (ONLINE/OFFLINE)"),
-    "id_booster_kelompok": fields.Integer(required=False, description="ID kelompok booster (khusus OFFLINE)"),
     "id_mentor": fields.Integer(required=True, description="ID mentor"),
     "topik": fields.String(required=False, description="Topik pertemuan"),
     "catatan": fields.String(required=False, description="Catatan pertemuan"),
@@ -100,7 +99,7 @@ jadwal_parser.add_argument("per_page", type=int, required=False, default=50, loc
 
 # Khusus /v2/group: urutan default "mulai dari sekarang" (tidak mempengaruhi endpoint lama)
 jadwal_group_v2_parser = jadwal_parser.copy()
-jadwal_group_v2_parser.add_argument("id_booster", type=int, required=False, location="args", help="Filter jadwal booster (termasuk kelompok booster-nya)")
+jadwal_group_v2_parser.add_argument("id_booster", type=int, required=False, location="args", help="Filter jadwal booster")
 jadwal_group_v2_parser.add_argument("upcoming", type=int, required=False, default=0, location="args", help="1 = jadwal yang belum selesai tampil lebih dulu (terdekat), lalu yang sudah selesai (terbaru). 0 = kronologis")
 
 
@@ -185,29 +184,29 @@ def validate_target_jadwal(type_pertemuan, id_paketkelas, id_kelompok, id_mentor
     return None
 
 
-JADWAL_V2_TARGET_KEYS = ("id_paketkelas", "id_kelompok", "id_mentorship", "id_booster", "id_booster_kelompok")
+JADWAL_V2_TARGET_KEYS = ("id_paketkelas", "id_kelompok", "id_mentorship", "id_booster")
 
 
 def validate_target_jadwal_v2(type_pertemuan, id_paketkelas, id_kelompok, id_mentorship, id_mentor,
-                              id_booster=None, id_booster_kelompok=None):
+                              id_booster=None):
     """
     Aturan target jadwal v2 (mendukung kelas private & booster):
-    - Wajib tepat satu: id_paketkelas / id_kelompok / id_mentorship / id_booster / id_booster_kelompok
+    - Wajib tepat satu: id_paketkelas / id_kelompok / id_mentorship / id_booster
     - ONLINE  -> kelas, kelas private, atau booster
     - OFFLINE -> semua target
-    - Booster / kelompok booster: mentor wajib terdaftar di booster tsb
+    - Booster (ONLINE/OFFLINE): semua mentor boleh (seperti kelompok)
     Return None jika valid, atau (response, status_code) jika tidak valid.
     """
 
-    targets = [t for t in (id_paketkelas, id_kelompok, id_mentorship, id_booster, id_booster_kelompok) if t is not None]
+    targets = [t for t in (id_paketkelas, id_kelompok, id_mentorship, id_booster) if t is not None]
 
     if len(targets) != 1:
         return {
             "status": "error",
-            "message": "Isi tepat satu: kelas, kelompok, kelas private, booster, atau kelompok booster"
+            "message": "Isi tepat satu: kelas, kelompok, kelas private, atau booster"
         }, 400
 
-    if type_pertemuan == "ONLINE" and (id_kelompok is not None or id_booster_kelompok is not None):
+    if type_pertemuan == "ONLINE" and id_kelompok is not None:
         return {
             "status": "error",
             "message": "Pertemuan ONLINE hanya bisa untuk kelas, kelas private, atau booster"
@@ -231,20 +230,9 @@ def validate_target_jadwal_v2(type_pertemuan, id_paketkelas, id_kelompok, id_men
 
         return None
 
-    if id_booster is not None or id_booster_kelompok is not None:
-        if id_booster_kelompok is not None:
-            kelompok = get_booster_kelompok_by_id(id_booster_kelompok)
-
-            if not kelompok:
-                return {"status": "error", "message": "Kelompok booster tidak ditemukan"}, 404
-
-            id_booster = kelompok["id_booster"]
-
-        elif not get_booster_by_id(id_booster):
+    if id_booster is not None:
+        if not get_booster_by_id(id_booster):
             return {"status": "error", "message": "Booster tidak ditemukan"}, 404
-
-        if not is_mentor_of_booster(id_mentor, id_booster):
-            return {"status": "error", "message": "Mentor tidak terdaftar pada booster tersebut"}, 400
 
         return None
 
@@ -904,21 +892,6 @@ class JadwalGroupDetailV2Resource(Resource):
                             "message": "Mentor tidak terdaftar pada salah satu kelas dalam group ini"
                         }, 400
 
-                    # Jadwal booster: mentor baru wajib terdaftar di booster (atau booster induk kelompoknya)
-                    id_booster_row = row["id_booster"]
-
-                    if row["id_booster_kelompok"] is not None:
-                        kelompok = get_booster_kelompok_by_id(row["id_booster_kelompok"])
-                        id_booster_row = kelompok["id_booster"] if kelompok else None
-
-                    if (row["id_booster"] is not None or row["id_booster_kelompok"] is not None) and (
-                        id_booster_row is None or not is_mentor_of_booster(id_mentor, id_booster_row)
-                    ):
-                        return {
-                            "status": "error",
-                            "message": "Mentor tidak terdaftar pada salah satu booster dalam group ini"
-                        }, 400
-
             ids = update_group_jadwal_v2(id_jadwal, {
                 "id_mentor": id_mentor,
                 "topik": data.get("topik"),
@@ -1105,8 +1078,7 @@ def _parse_jadwal_v2_body(data):
         payload["id_kelompok"],
         payload["id_mentorship"],
         payload["id_mentor"],
-        payload["id_booster"],
-        payload["id_booster_kelompok"]
+        payload["id_booster"]
     )
 
     return (None, error) if error else (payload, None)
@@ -1229,8 +1201,7 @@ class JadwalV2Resource(Resource):
                 target["id_kelompok"],
                 target["id_mentorship"],
                 data["id_mentor"],
-                target["id_booster"],
-                target["id_booster_kelompok"]
+                target["id_booster"]
             )
 
             if error:

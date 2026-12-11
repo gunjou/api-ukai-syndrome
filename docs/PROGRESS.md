@@ -1,6 +1,8 @@
 # Progres — api-ukai-syndrome (Flask)
 
 ## Sekarang
+- **2026-12-11: kelompok booster dihapus total** (booster = satu kelompok, jadwal ONLINE/OFFLINE langsung ke booster). Endpoint `/booster/.../kelompok` dihapus; target jadwal `id_booster_kelompok`, kolom import `nama_kelompok`/`nama_kelompok_booster` dihapus; query jadwal/absensi/payroll/tukar tidak join `booster_kelompok` lagi. Uji HTTP :5001 19/19 PASS, pytest 134, smoke 152 GET (3 error 500 lama: `/kelas-private/user-selection`, `/materi/progress/monitoring` tanpa parameter wajib — bukan regresi). SQL DROP sudah dijalankan user di DB dev (tabel & kolom kelompok booster hilang, constraint target dibuat ulang); uji ulang 19/19 PASS. Di-commit & push 2026-12-11.
+- **2026-12-11: booster tanpa assign mentor** (seperti kelompok). Semua mentor aktif bisa dijadwalkan di booster; cek `booster_mentor` dihapus dari jadwal (buat/edit grup/bulk/tukar), tryout & hasil tryout mentor, tunggakan, `/booster/mentor/me`. Endpoint admin `/booster/<id>/mentor` & `DELETE /booster/mentor/<id>` dihapus; tab Mentor di FE admin dihapus. Mentor bisa tambah materi ke modul booster aktif. Tabel `booster_mentor` sudah di-drop user di DB dev. **Uji API 12/12 PASS** (skrip `scratchpad/test_booster_tanpa_mentor.py`, Flask test client, sisa data uji 0), pytest 134 passed, query kandidat tukar/pindah jalan. Uji browser admin OK (tab Mentor hilang, tambah modul OK, form jadwal Booster menampilkan semua mentor). Di-commit & push 2026-12-11. Saat deploy: kode dulu, baru DROP TABLE di prod.
 - Status: **fitur Booster selesai end-to-end** — backend Flask + Go, FE admin, FE mentor, FE peserta. Semua diuji (regresi backend 2026-12-09, uji browser FE 2026-12-10). Sisa data uji 0.
 - **Di-commit 2026-12-10 di semua repo** (Flask, Go, 3 FE; sudah di-push ke origin/main). File milik user yang sengaja tidak di-commit (mis. `api/auth.py`, `.xlsx`, URL dev lokal) dibiarkan.
 - ⚠️ `web-ukai-syndrome/src/utils/Api.jsx` & `web-ukai-mentor/src/utils/api.js` berisi URL dev lokal — jangan ikut commit. Tiap FE kini punya `CLAUDE.md` + `docs/PROGRESS.md`.
@@ -51,4 +53,5 @@
 - Jadwal ONLINE tidak boleh menargetkan kelompok booster (kelompok hanya OFFLINE).
 - Hapus booster ditolak (400) bila masih ada jadwal mendatang.
 - FE: nama booster selalu fallback setelah nama kelas/kelompok (data lama tidak berubah); tiap FE punya helper sendiri (tidak saling salin kode).
-- Path mentor memakai `/booster/mentor/me` karena `/booster/mentor/<int>` sudah dipakai DELETE.
+- Path mentor memakai `/booster/mentor/me` (dulu karena `/booster/mentor/<int>` dipakai DELETE; DELETE itu sudah dihapus 2026-12-11).
+- 2026-12-11: booster tidak memakai assign mentor — semua mentor bisa mengajar (seperti kelompok); konsekuensi: semua mentor melihat semua booster aktif & tryout booster.

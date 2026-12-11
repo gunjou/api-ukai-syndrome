@@ -54,19 +54,6 @@ ROSTER_JADWAL_CTE = """
            AND bp.status = 1
         WHERE jr.id_jadwal = :id_jadwal
           AND jr.status = 1
-
-        UNION
-
-        SELECT bkp.id_peserta
-        FROM jadwal_kelas jr
-        INNER JOIN booster_kelompok bkr
-            ON bkr.id_booster_kelompok = jr.id_booster_kelompok
-           AND bkr.status = 1
-        INNER JOIN booster_kelompok_peserta bkp
-            ON bkp.id_booster_kelompok = jr.id_booster_kelompok
-           AND bkp.status = 1
-        WHERE jr.id_jadwal = :id_jadwal
-          AND jr.status = 1
     )
 """
 
@@ -249,9 +236,7 @@ def get_status_absensi_mentor_by_jadwal(id_jadwal, id_mentor):
                     j.id_kelompok,
                     kb.nama_kelompok,
                     j.id_booster,
-                    j.id_booster_kelompok,
                     bs.nama_booster,
-                    bsk.nama_kelompok AS nama_booster_kelompok,
                     j.id_mentor,
                     u.nama AS nama_mentor,
                     j.topik, 
@@ -280,11 +265,8 @@ def get_status_absensi_mentor_by_jadwal(id_jadwal, id_mentor):
                 LEFT JOIN kelompok_belajar kb
                     ON kb.id_kelompok = j.id_kelompok
                     AND kb.status = 1
-                LEFT JOIN booster_kelompok bsk
-                    ON bsk.id_booster_kelompok = j.id_booster_kelompok
-                   AND bsk.status = 1
                 LEFT JOIN booster bs
-                    ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
+                    ON bs.id_booster = j.id_booster
                    AND bs.status = 1
                 INNER JOIN users u
                     ON u.id_user = j.id_mentor
@@ -614,8 +596,7 @@ def get_absensi_peserta_by_id(id_absensi):
             result = conn.execute(text("""
                 SELECT
                     ap.id_absensi_peserta, ap.id_jadwal, j.id_paketkelas, pk.nama_kelas, j.id_kelompok, kb.nama_kelompok,
-                    j.id_booster, bs.nama_booster, j.id_booster_kelompok, bsk.nama_kelompok AS nama_booster_kelompok,
-                    ap.id_peserta, u.nama AS nama_peserta, u.nickname AS nickname_peserta,
+                    j.id_booster, bs.nama_booster, ap.id_peserta, u.nama AS nama_peserta, u.nickname AS nickname_peserta,
                     j.topik, j.catatan, j.tanggal, j.waktu_mulai, j.waktu_selesai,
                     j.tanggal_reschedule, j.waktu_mulai_reschedule, j.waktu_selesai_reschedule,
                     
@@ -636,11 +617,8 @@ def get_absensi_peserta_by_id(id_absensi):
                 LEFT JOIN kelompok_belajar kb
                     ON kb.id_kelompok = j.id_kelompok
                    AND kb.status = 1
-                LEFT JOIN booster_kelompok bsk
-                    ON bsk.id_booster_kelompok = j.id_booster_kelompok
-                   AND bsk.status = 1
                 LEFT JOIN booster bs
-                    ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
+                    ON bs.id_booster = j.id_booster
                    AND bs.status = 1
                 INNER JOIN users u
                     ON u.id_user = ap.id_peserta
@@ -729,8 +707,7 @@ def get_absensi_peserta_by_id_mentor(id_absensi, id_mentor):
                     ap.id_absensi_peserta, ap.id_jadwal,
                     j.id_paketkelas, pk.nama_kelas,
                     j.id_kelompok, kb.nama_kelompok,
-                    j.id_booster, bs.nama_booster, j.id_booster_kelompok, bsk.nama_kelompok AS nama_booster_kelompok,
-                    ap.id_peserta, u.nama AS nama_peserta, u.nickname AS nickname_peserta,
+                    j.id_booster, bs.nama_booster, ap.id_peserta, u.nama AS nama_peserta, u.nickname AS nickname_peserta,
                     j.topik, j.catatan, j.tanggal, j.waktu_mulai, j.waktu_selesai,
                     j.tanggal_reschedule, j.waktu_mulai_reschedule, j.waktu_selesai_reschedule,
                     
@@ -751,11 +728,8 @@ def get_absensi_peserta_by_id_mentor(id_absensi, id_mentor):
                 LEFT JOIN kelompok_belajar kb
                     ON kb.id_kelompok = j.id_kelompok
                    AND kb.status = 1
-                LEFT JOIN booster_kelompok bsk
-                    ON bsk.id_booster_kelompok = j.id_booster_kelompok
-                   AND bsk.status = 1
                 LEFT JOIN booster bs
-                    ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
+                    ON bs.id_booster = j.id_booster
                    AND bs.status = 1
                 INNER JOIN users u
                     ON u.id_user = ap.id_peserta
@@ -856,8 +830,7 @@ def get_jadwal_absensi_peserta(id_jadwal):
             result = conn.execute(text("""
                 SELECT
                     j.id_jadwal, j.id_paketkelas, pk.nama_kelas, j.id_kelompok, kb.nama_kelompok,
-                    j.id_booster, bs.nama_booster, j.id_booster_kelompok, bsk.nama_kelompok AS nama_booster_kelompok,
-                    j.id_mentor, u.nama AS nama_mentor, j.topik, j.catatan,
+                    j.id_booster, bs.nama_booster, j.id_mentor, u.nama AS nama_mentor, j.topik, j.catatan,
                     j.tanggal, j.waktu_mulai, j.waktu_selesai,
                     j.tanggal_reschedule, j.waktu_mulai_reschedule, j.waktu_selesai_reschedule,
                     COALESCE(j.tanggal_reschedule, j.tanggal) AS tanggal_efektif,
@@ -871,11 +844,8 @@ def get_jadwal_absensi_peserta(id_jadwal):
                 LEFT JOIN kelompok_belajar kb
                     ON kb.id_kelompok = j.id_kelompok
                    AND kb.status = 1
-                LEFT JOIN booster_kelompok bsk
-                    ON bsk.id_booster_kelompok = j.id_booster_kelompok
-                   AND bsk.status = 1
                 LEFT JOIN booster bs
-                    ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
+                    ON bs.id_booster = j.id_booster
                    AND bs.status = 1
                 INNER JOIN users u
                     ON u.id_user = j.id_mentor
@@ -902,8 +872,7 @@ def get_jadwal_absensi_peserta_by_mentor(id_jadwal, id_mentor):
             result = conn.execute(text("""
                 SELECT
                     j.id_jadwal, j.id_paketkelas, pk.nama_kelas, j.id_kelompok, kb.nama_kelompok,
-                    j.id_booster, bs.nama_booster, j.id_booster_kelompok, bsk.nama_kelompok AS nama_booster_kelompok,
-                    j.id_mentor, u.nama AS nama_mentor, j.topik, j.catatan,
+                    j.id_booster, bs.nama_booster, j.id_mentor, u.nama AS nama_mentor, j.topik, j.catatan,
                     j.tanggal, j.waktu_mulai, j.waktu_selesai,
                     j.tanggal_reschedule, j.waktu_mulai_reschedule, j.waktu_selesai_reschedule,
                     COALESCE(j.tanggal_reschedule, j.tanggal) AS tanggal_efektif,
@@ -917,11 +886,8 @@ def get_jadwal_absensi_peserta_by_mentor(id_jadwal, id_mentor):
                 LEFT JOIN kelompok_belajar kb
                     ON kb.id_kelompok = j.id_kelompok
                    AND kb.status = 1
-                LEFT JOIN booster_kelompok bsk
-                    ON bsk.id_booster_kelompok = j.id_booster_kelompok
-                   AND bsk.status = 1
                 LEFT JOIN booster bs
-                    ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
+                    ON bs.id_booster = j.id_booster
                    AND bs.status = 1
                 INNER JOIN users u
                     ON u.id_user = j.id_mentor
@@ -1436,8 +1402,6 @@ def _build_absensi_groups(rows):
             "nama_mentorship": item["nama_mentorship"],
             "id_booster": item["id_booster"],
             "nama_booster": item["nama_booster"],
-            "id_booster_kelompok": item["id_booster_kelompok"],
-            "nama_booster_kelompok": item["nama_booster_kelompok"],
             "check_in_at": item["check_in_at"],
             "check_out_at": item["check_out_at"],
         })
@@ -1529,8 +1493,7 @@ def get_group_absensi_mentor_v2(tanggal=None, type_pertemuan=None, search=None, 
                         LEFT JOIN paketkelas pk3 ON pk3.id_paketkelas = j3.id_paketkelas
                         LEFT JOIN kelompok_belajar kb3 ON kb3.id_kelompok = j3.id_kelompok
                         LEFT JOIN mentorship ms3 ON ms3.id_mentorship = j3.id_mentorship
-                        LEFT JOIN booster_kelompok bsk3 ON bsk3.id_booster_kelompok = j3.id_booster_kelompok
-                        LEFT JOIN booster bs3 ON bs3.id_booster = COALESCE(j3.id_booster, bsk3.id_booster)
+                        LEFT JOIN booster bs3 ON bs3.id_booster = j3.id_booster
                         LEFT JOIN users u3 ON u3.id_user = am3.id_mentor
                         WHERE am3.status = 1
                           AND (
@@ -1538,7 +1501,6 @@ def get_group_absensi_mentor_v2(tanggal=None, type_pertemuan=None, search=None, 
                               OR kb3.nama_kelompok ILIKE :search
                               OR ms3.nama_mentorship ILIKE :search
                               OR bs3.nama_booster ILIKE :search
-                              OR bsk3.nama_kelompok ILIKE :search
                               OR u3.nama ILIKE :search
                               OR u3.nickname ILIKE :search
                               OR j3.topik ILIKE :search
@@ -1554,7 +1516,6 @@ def get_group_absensi_mentor_v2(tanggal=None, type_pertemuan=None, search=None, 
                     j.id_kelompok, kb.nama_kelompok,
                     j.id_mentorship, ms.nama_mentorship,
                     j.id_booster, bs.nama_booster,
-                    j.id_booster_kelompok, bsk.nama_kelompok AS nama_booster_kelompok,
                     am.id_mentor, u.nama AS nama_mentor, u.nickname AS nickname_mentor,
                     j.topik, j.catatan,
                     {_ABSENSI_GROUP_TGL} AS tanggal,
@@ -1575,11 +1536,8 @@ def get_group_absensi_mentor_v2(tanggal=None, type_pertemuan=None, search=None, 
                 LEFT JOIN mentorship ms
                     ON ms.id_mentorship = j.id_mentorship
                    AND ms.status = 1
-                LEFT JOIN booster_kelompok bsk
-                    ON bsk.id_booster_kelompok = j.id_booster_kelompok
-                   AND bsk.status = 1
                 LEFT JOIN booster bs
-                    ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
+                    ON bs.id_booster = j.id_booster
                    AND bs.status = 1
                 INNER JOIN users u
                     ON u.id_user = am.id_mentor
@@ -1592,7 +1550,7 @@ def get_group_absensi_mentor_v2(tanggal=None, type_pertemuan=None, search=None, 
                     {_ABSENSI_GROUP_SELESAI} DESC,
                     am.id_mentor ASC,
                     j.type_pertemuan ASC,
-                    COALESCE(pk.nama_kelas, kb.nama_kelompok, ms.nama_mentorship, bsk.nama_kelompok, bs.nama_booster) ASC,
+                    COALESCE(pk.nama_kelas, kb.nama_kelompok, ms.nama_mentorship, bs.nama_booster) ASC,
                     am.id_jadwal ASC
             """), params).mappings().fetchall()
 
@@ -1735,10 +1693,8 @@ def get_absensi_by_jadwal_v2(id_jadwal):
                     j.id_jadwal, j.id_paketkelas, pk.nama_kelas, j.id_kelompok, kb.nama_kelompok,
                     j.id_mentorship, ms.nama_mentorship,
                     j.id_booster, bs.nama_booster,
-                    j.id_booster_kelompok, bsk.nama_kelompok AS nama_booster_kelompok,
                     CASE
                         WHEN j.id_booster IS NOT NULL THEN 'BOOSTER'
-                        WHEN j.id_booster_kelompok IS NOT NULL THEN 'BOOSTER_KELOMPOK'
                         WHEN j.id_mentorship IS NOT NULL THEN 'PRIVATE'
                         WHEN j.id_kelompok IS NOT NULL THEN 'KELOMPOK'
                         ELSE 'KELAS'
@@ -1760,11 +1716,8 @@ def get_absensi_by_jadwal_v2(id_jadwal):
                 LEFT JOIN mentorship ms
                     ON ms.id_mentorship = j.id_mentorship
                    AND ms.status = 1
-                LEFT JOIN booster_kelompok bsk
-                    ON bsk.id_booster_kelompok = j.id_booster_kelompok
-                   AND bsk.status = 1
                 LEFT JOIN booster bs
-                    ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
+                    ON bs.id_booster = j.id_booster
                    AND bs.status = 1
                 INNER JOIN users um
                     ON um.id_user = j.id_mentor

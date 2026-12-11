@@ -217,7 +217,6 @@ def get_sesi_payroll(start_date, end_date, id_mentor=None):
                         j.id_kelompok, kb.nama_kelompok,
                         j.id_mentorship,
                         j.id_booster, bs.nama_booster,
-                        j.id_booster_kelompok, bsk.nama_kelompok AS nama_booster_kelompok,
                         j.topik, j.type_pertemuan,
 
                         COALESCE(j.tanggal_reschedule, j.tanggal) AS tanggal_efektif,
@@ -236,10 +235,8 @@ def get_sesi_payroll(start_date, end_date, id_mentor=None):
                         ON pk.id_paketkelas = j.id_paketkelas
                     LEFT JOIN kelompok_belajar kb
                         ON kb.id_kelompok = j.id_kelompok
-                    LEFT JOIN booster_kelompok bsk
-                        ON bsk.id_booster_kelompok = j.id_booster_kelompok
                     LEFT JOIN booster bs
-                        ON bs.id_booster = COALESCE(j.id_booster, bsk.id_booster)
+                        ON bs.id_booster = j.id_booster
                     WHERE j.status = 1
                       AND COALESCE(j.tanggal_reschedule, j.tanggal) BETWEEN :start_date AND :end_date
                       {where_clause}
@@ -288,7 +285,6 @@ def get_sesi_payroll(start_date, end_date, id_mentor=None):
                     "id_jadwal": row["id_jadwal"],
                     "target_type": (
                         "BOOSTER" if row["id_booster"] is not None
-                        else "BOOSTER_KELOMPOK" if row["id_booster_kelompok"] is not None
                         else "KELOMPOK" if row["id_kelompok"] is not None
                         else "KELAS"
                     ),
@@ -298,8 +294,6 @@ def get_sesi_payroll(start_date, end_date, id_mentor=None):
                     "nama_kelompok": row["nama_kelompok"],
                     "id_booster": row["id_booster"],
                     "nama_booster": row["nama_booster"],
-                    "id_booster_kelompok": row["id_booster_kelompok"],
-                    "nama_booster_kelompok": row["nama_booster_kelompok"],
                     "topik": row["topik"],
                     "check_in_at": format_value(row["check_in_at"]),
                     "check_out_at": format_value(row["check_out_at"])
@@ -498,9 +492,7 @@ def get_riwayat_payroll_mentor(id_mentor, tahun):
 # ============================================================================ #
 
 def label_booster(kelas):
-    """'Booster A' / 'Booster A - Kelompok 1' / None (bukan jadwal booster)."""
-    if kelas.get("nama_booster_kelompok"):
-        return f"{kelas['nama_booster']} - {kelas['nama_booster_kelompok']}"
+    """'Booster A' / None (bukan jadwal booster)."""
     return kelas.get("nama_booster")
 
 

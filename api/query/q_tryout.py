@@ -116,14 +116,13 @@ def get_tryout_list_by_user(id_user: int, role: str):
                     ORDER BY t.created_at DESC
                 """), {"id_user": id_user}).mappings().fetchall()
 
-                # Tryout dari booster yang diampu mentor (query kelas di atas tidak diubah)
+                # Tryout dari semua booster aktif: semua mentor bisa mengajar di booster (query kelas di atas tidak diubah)
                 booster_rows = conn.execute(text("""
                     SELECT t.*, NULL AS id_paketkelas, NULL AS nama_kelas, bs.id_booster, bs.nama_booster
                     FROM tryout t
                     JOIN booster_tryout bt ON bt.id_tryout = t.id_tryout AND bt.status = 1
                     JOIN booster bs ON bs.id_booster = bt.id_booster AND bs.status = 1
-                    JOIN booster_mentor bm ON bm.id_booster = bt.id_booster AND bm.status = 1
-                    WHERE bm.id_mentor = :id_user AND t.status = 1
+                    WHERE t.status = 1
                 """), {"id_user": id_user}).mappings().fetchall()
 
                 if booster_rows:
