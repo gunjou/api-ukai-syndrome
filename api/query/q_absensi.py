@@ -2032,3 +2032,121 @@ def build_rekap_peserta(rows):
 
     # Urutkan ulang setelah nama dirapikan (ORDER BY di SQL peka huruf besar/kecil)
     return sorted(result, key=lambda item: ((item["nama"] or "").casefold(), item["id_peserta"]))
+
+
+# ============================================================================ #
+#                 #ANCHOR - REKAP ABSENSI PESERTA PER KELOMPOK                 #
+# ============================================================================ #
+
+def get_kelompok_rekap(id_mentor, id_kelompok):
+    """Info kelompok bila mentor punya jadwal aktif di sana; selain itu None"""
+    engine = get_connection()
+
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(text("""
+                SELECT kb.id_kelompok, kb.nama_kelompok, b.nama_batch
+                FROM kelompok_belajar kb
+                LEFT JOIN batch b
+                    ON b.id_batch = kb.id_batch
+                WHERE kb.id_kelompok = :id_kelompok
+                  AND kb.status = 1
+                  AND EXISTS (
+                      SELECT 1
+                      FROM jadwal_kelas j
+                      WHERE j.id_kelompok = kb.id_kelompok
+                        AND j.id_mentor = :id_mentor
+                        AND j.status = 1
+                  )
+            """), {"id_kelompok": id_kelompok, "id_mentor": id_mentor}).mappings().fetchone()
+
+            return dict(row) if row else None
+
+    except SQLAlchemyError as e:
+        print(f"[get_kelompok_rekap] Error: {e}")
+        raise
+
+
+def get_rekap_absensi_kelompok(id_kelompok, bulan=None):
+    """Aturan hitungan sama dengan get_rekap_absensi_kelas, untuk semua jadwal kelompok (semua mentor)."""
+    engine = get_connection()
+
+    try:
+        with engine.connect() as conn:
+            daftar_bulan = conn.execute(text("""
+                SELECT TO_CHAR(bln, 'YYYY-MM') AS bulan
+                FROM kelompok_belajar kb
+                INNER JOIN batch b
+                    ON b.id_batch = kb.id_batch
+                CROSS JOIN LATERAL generate_series(
+                    DATE_TRUNC('month', b.tanggal_mulai),
+                    DATE_TRUNC('month', b.tanggal_selesai),
+                    INTERVAL '1 month'
+                ) AS bln
+                WHERE kb.id_kelompok = :id_kelompok
+                ORDER BY bln
+            """), {"id_kelompok": id_kelompok}).scalars().all()
+
+            rows = conn.execute(text("""
+                WITH peserta AS (
+                    SELECT DISTINCT u.id_user, u.nama, u.nickname, u.no_hp, u.email
+                    FROM kelompok_belajar_peserta kbp
+                    INNER JOIN users u
+                        ON u.id_user = kbp.id_peserta
+                       AND u.role = 'peserta'
+                       AND u.status = 1
+                    WHERE kbp.id_kelompok = :id_kelompok
+                      AND kbp.status = 1
+                ),
+                jadwal AS (
+                    SELECT
+                        j.id_jadwal, j.type_pertemuan,
+                        COALESCE(j.tanggal_reschedule, j.tanggal)
+                            + COALESCE(j.waktu_mulai_reschedule, j.waktu_mulai) AS mulai_efektif
+                    FROM jadwal_kelas j
+                    WHERE j.id_kelompok = :id_kelompok
+                      AND j.status = 1
+                      AND (
+                          CAST(:bulan AS DATE) IS NULL
+                          OR DATE_TRUNC('month', COALESCE(j.tanggal_reschedule, j.tanggal)) = CAST(:bulan AS DATE)
+                      )
+                ),
+                kehadiran AS (
+                    SELECT
+                        p.id_user, j.type_pertemuan,
+                        CASE
+                            WHEN ap.id_absensi_peserta IS NOT NULL THEN ap.status_kehadiran
+                            WHEN j.mulai_efektif <= :now THEN 'ALPHA'
+                            ELSE 'BELUM'
+                        END AS status_kehadiran
+                    FROM peserta p
+                    CROSS JOIN jadwal j
+                    LEFT JOIN absensi_peserta ap
+                        ON ap.id_jadwal = j.id_jadwal
+                       AND ap.id_peserta = p.id_user
+                       AND ap.status = 1
+                )
+                SELECT
+                    p.id_user AS id_peserta, p.nama, p.nickname, p.no_hp, p.email,
+                    k.type_pertemuan, k.status_kehadiran,
+                    COUNT(k.id_user) AS jumlah
+                FROM peserta p
+                LEFT JOIN kehadiran k
+                    ON k.id_user = p.id_user
+                GROUP BY p.id_user, p.nama, p.nickname, p.no_hp, p.email, k.type_pertemuan, k.status_kehadiran
+            """), {
+                "id_kelompok": id_kelompok,
+                "bulan": bulan,
+                "now": get_wib()
+            }).mappings().fetchall()
+
+            email = {row["id_peserta"]: row["email"] for row in rows}
+
+            return {
+                "daftar_bulan": daftar_bulan,
+                "peserta": [{**item, "email": email[item["id_peserta"]]} for item in build_rekap_peserta(rows)]
+            }
+
+    except SQLAlchemyError as e:
+        print(f"[get_rekap_absensi_kelompok] Error: {e}")
+        raise

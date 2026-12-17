@@ -26,38 +26,6 @@ def is_valid_paketkelas(id_paketkelas: int):
 # TUNGGAKAN HELPER
 # ============================================================
 
-def is_mentor_of_paketkelas(id_user: int, id_paketkelas: int):
-    """
-    Cek apakah user merupakan mentor dari paket kelas tertentu.
-    """
-
-    engine = get_connection()
-
-    try:
-        with engine.connect() as conn:
-            result = conn.execute(text("""
-                SELECT 1
-                FROM mentorkelas mk
-                JOIN paketkelas pk
-                    ON pk.id_paketkelas = mk.id_paketkelas
-                WHERE
-                    mk.id_user = :id_user
-                    AND mk.id_paketkelas = :id_paketkelas
-                    AND mk.status = 1
-                    AND pk.status = 1
-                LIMIT 1
-            """), {
-                "id_user": id_user,
-                "id_paketkelas": id_paketkelas
-            }).first()
-
-            return result is not None
-
-    except SQLAlchemyError as e:
-        print(f"[ERROR is_mentor_of_paketkelas] {e}")
-        return False
-
-
 def is_valid_user_in_paketkelas(id_user: int, id_paketkelas: int):
     """
     Cek apakah peserta terdaftar pada paket kelas tertentu.

@@ -4,6 +4,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 
 from .utils.decorator import role_required, session_required
 from .query.q_tryout import *
+from .query.q_jadwal import is_wali_kelas
 from .query.q_booster import is_tryout_dipakai_booster, get_booster_by_id, is_peserta_aktif_booster
 
 
@@ -477,7 +478,7 @@ class TryoutTunggakanMonitoringResource(Resource):
     @role_required(['admin', 'mentor'])
     @tryout_ns.expect(tunggakan_monitoring_parser)
     def get(self):
-        """Akses: admin / mentor. Monitoring tunggakan soal tryout berdasarkan paket kelas."""
+        """Akses: admin / mentor (wali kelas). Monitoring tunggakan soal tryout berdasarkan paket kelas."""
 
         args = tunggakan_monitoring_parser.parse_args()
         id_paketkelas = args.get('id_paketkelas')
@@ -495,8 +496,8 @@ class TryoutTunggakanMonitoringResource(Resource):
         if not is_valid_paketkelas(id_paketkelas):
             return {"status": "error", "message": "Paket kelas tidak ditemukan"}, 404
 
-        if current_role == 'mentor' and not is_mentor_of_paketkelas(current_user, id_paketkelas):
-            return {"status": "error", "message": "Anda tidak memiliki akses ke paket kelas ini"}, 403
+        if current_role == 'mentor' and not is_wali_kelas(current_user, id_paketkelas):
+            return {"status": "error", "message": "Anda bukan wali kelas tersebut"}, 403
 
         if id_user is not None and not is_valid_user_in_paketkelas(id_user, id_paketkelas):
             return {"status": "error", "message": "Peserta tidak terdaftar pada paket kelas ini"}, 404

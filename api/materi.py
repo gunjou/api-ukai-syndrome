@@ -6,6 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from .utils.helper import generate_judul, normalize_bool_to_int
 from .utils.decorator import role_required, session_required
 from .query.q_materi import *
+from .query.q_jadwal import is_wali_kelas
 
 materi_ns = Namespace("materi", description="Manajemen Materi Modul")
 
@@ -427,7 +428,7 @@ class MateriProgressMonitoringResource(Resource):
     @materi_ns.expect(materi_progress_monitoring_parser)
     @role_required(['admin', 'mentor'])
     def get(self):
-        """Akses: admin, mentor. Monitoring progress materi peserta berdasarkan paket kelas."""
+        """Akses: admin, mentor (wali kelas). Monitoring progress materi peserta berdasarkan paket kelas."""
         try:
             args = materi_progress_monitoring_parser.parse_args()
             id_paketkelas = args.get("id_paketkelas")
@@ -449,6 +450,9 @@ class MateriProgressMonitoringResource(Resource):
                 return {"status": "error", "message": "ID user tidak valid"}, 400
             if id_modul is not None and id_modul <= 0:
                 return {"status": "error", "message": "ID modul tidak valid"}, 400
+
+            if get_jwt().get("role") == "mentor" and not is_wali_kelas(get_jwt_identity(), id_paketkelas):
+                return {"status": "error", "message": "Anda bukan wali kelas tersebut"}, 403
 
             result = get_materi_progress_monitoring(
                 id_paketkelas=id_paketkelas,
