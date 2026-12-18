@@ -247,7 +247,9 @@ def get_status_absensi_mentor_by_jadwal(id_jadwal, id_mentor):
                     j.type_pertemuan,
                     am.id_absensi_mentor,
                     am.check_in_at,
+                    am.evidence_checkin_url,
                     am.check_out_at,
+                    am.evidence_checkout_url,
                     CASE
                         WHEN am.id_absensi_mentor IS NULL
                             THEN 'BELUM_CHECK_IN'

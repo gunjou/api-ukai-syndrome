@@ -1,6 +1,7 @@
 # Progres — api-ukai-syndrome (Flask)
 
 ## Sekarang
+- **2026-12-18: foto bukti hadir mentor** (permintaan user, untuk detail jadwal offline di web-ukai-mentor). `GET /absensi/mentor/<id_jadwal>/status` ditambah `evidence_checkin_url` & `evidence_checkout_url`; kolom lain tetap (lama vs baru sama di 40 jadwal). Tanpa perubahan skema DB. Sudah di-push, belum di-deploy.
 - **2026-12-18: PDF rekap kehadiran kelas** memuat email kecil di bawah nama (`e_rekap_kelas.py`, permintaan user). Belum di-commit/push/deploy; pytest `test_rekap_kelas.py` 10 lulus.
 - **2026-12-18: data menu Kelas web-ukai-mentor** (di-commit, belum di-push/deploy; tanpa perubahan skema DB). Kontrak: `../web-ukai-mentor/docs/API.md` bagian E.
   - Rekap kelas & kelompok kini memakai satu CTE (`REKAP_*` di `q_absensi.py`). Perubahan angka yang disetujui user: sesi tanpa check-in mentor dan tanpa catatan = `belum_dicatat` (bukan Alpha, tidak masuk persentase); sesi kelompok dihitung sejak peserta bergabung, ditambah sesi yang sudah punya catatan.

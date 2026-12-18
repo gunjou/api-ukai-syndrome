@@ -14,6 +14,7 @@ from flask_restx import Api
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import api.absensi as A  # noqa: E402
+import api.query.q_absensi as Q  # noqa: E402
 
 LAT, LON = -6.2, 106.8
 M_PER_DEG = 6371000 * math.pi / 180
@@ -178,3 +179,18 @@ def peserta_checkin(meters, accuracy, mentor_accuracy=7.0):
 def test_peserta_radius_uses_both_accuracies(meters, accuracy, mentor_accuracy, status):
     res, insert = peserta_checkin(meters, accuracy, mentor_accuracy)
     assert res.status_code == status and insert.called == (status == 201)
+
+
+def test_status_memuat_foto_bukti():
+    row = {"id_jadwal": 1, "evidence_checkin_url": "https://cdn/in.jpg", "evidence_checkout_url": None}
+    engine = MagicMock()
+    execute = engine.connect.return_value.__enter__.return_value.execute
+    execute.return_value.mappings.return_value.fetchone.return_value = row
+    with patch.object(Q, "get_connection", return_value=engine):
+        res = app.test_client().get("/absensi/mentor/1/status", headers={"Authorization": f"Bearer {TOKEN}"})
+
+    sql, params = str(execute.call_args.args[0]), execute.call_args.args[1]
+    assert res.status_code == 200 and res.get_json()["data"] == row
+    assert "am.evidence_checkin_url" in sql and "am.evidence_checkout_url" in sql
+    # Foto hanya untuk mentor pemilik jadwal
+    assert "j.id_mentor = :id_mentor" in sql and params == {"id_jadwal": 1, "id_mentor": "1"}
