@@ -177,6 +177,16 @@ def _tipe_cell(styles, value):
     ]
 
 
+def _nama_cell(styles, row):
+    """Nama, dengan email kecil di bawahnya"""
+    cell = [Paragraph(escape(row["nama"] or "-"), styles["td"])]
+
+    if row["email"]:
+        cell.append(Paragraph(escape(row["email"]), styles["td_muted"]))
+
+    return cell
+
+
 def _tabel_peserta(styles, peserta):
     header = [
         Paragraph(label, styles["th" if label in ("Nama Peserta", "No. HP") else "th_center"])
@@ -191,7 +201,7 @@ def _tabel_peserta(styles, peserta):
     for index, row in enumerate(peserta, start=1):
         data.append([
             Paragraph(str(index), styles["td_center"]),
-            Paragraph(escape(row["nama"] or "-"), styles["td"]),
+            _nama_cell(styles, row),
             Paragraph(escape(row["no_hp"] or "-"), styles["td"]),
             Paragraph(f"{row['terlaksana']}/{row['total_pertemuan']}", styles["td_center"]),
             Paragraph(str(row["hadir"]), styles["td_center"]),
