@@ -31,6 +31,7 @@ def get(url, role="mentor"):
 
 MONITORING = [
     (M, "get_materi_progress_monitoring", "/materi/progress/monitoring?id_paketkelas=5"),
+    (M, "get_materi_progress_peserta", "/materi/progress/monitoring/3?id_paketkelas=5"),
     (T, "get_tunggakan_monitoring", "/tryout/tunggakan/monitoring?id_paketkelas=5"),
 ]
 
@@ -61,3 +62,10 @@ def test_rekap_kelompok():
     assert (ok.status_code, bad.status_code, ditolak.status_code) == (200, 400, 404)
     run.assert_called_once_with(3, date(2026, 10, 1))
     assert ok.get_json()["meta"]["nama_batch"] == "B"
+
+
+def test_progress_materi_peserta_ditolak():
+    with patch.object(M, "is_wali_kelas", return_value=True), \
+         patch.object(M, "get_materi_progress_peserta", return_value=None):
+        assert get("/materi/progress/monitoring/3?id_paketkelas=5").status_code == 404
+        assert get("/materi/progress/monitoring/3").status_code == 400

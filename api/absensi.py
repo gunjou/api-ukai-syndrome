@@ -1447,6 +1447,25 @@ def parse_bulan_rekap():
     return bulan, None
 
 
+def resolve_rekap_kelompok_request(id_kelompok):
+    """Validasi bulan + akses mentor. Return (bulan, info kelompok, error)."""
+
+    bulan, error = parse_bulan_rekap()
+
+    if error:
+        return None, None, error
+
+    kelompok = get_kelompok_rekap(get_jwt_identity(), id_kelompok)
+
+    if not kelompok:
+        return None, None, ({
+            "status": "error",
+            "message": "Kelompok tidak ditemukan atau Anda tidak punya jadwal di kelompok tersebut"
+        }, 404)
+
+    return bulan, kelompok, None
+
+
 def resolve_rekap_kelas_request(id_paketkelas):
     """Validasi bulan + wali kelas. Return (bulan, error)."""
 
@@ -1462,6 +1481,33 @@ def resolve_rekap_kelas_request(id_paketkelas):
         }, 404)
 
     return bulan, None
+
+
+def rekap_meta(bulan, daftar_bulan):
+    return {
+        "filter": "BULAN" if bulan else "KESELURUHAN",
+        "bulan": bulan.strftime("%Y-%m") if bulan else None,
+        "daftar_bulan": daftar_bulan
+    }
+
+
+def rekap_sesi_response(result, bulan, info):
+    return {
+        "status": "success",
+        "data": result["sesi"],
+        "meta": {**info, **rekap_meta(bulan, result["daftar_bulan"]), "total_sesi": len(result["sesi"])}
+    }, 200
+
+
+def riwayat_peserta_response(result, bulan, info):
+    if not result:
+        return {"status": "error", "message": "Peserta tidak ditemukan"}, 404
+
+    return {
+        "status": "success",
+        "data": {"peserta": result["peserta"], "sesi": result["sesi"]},
+        "meta": {**info, **rekap_meta(bulan, result["daftar_bulan"])}
+    }, 200
 
 
 @absensi_ns.route("/rekap/kelas/<int:id_paketkelas>")
@@ -1486,9 +1532,7 @@ class AbsensiRekapKelasResource(Resource):
                 "data": peserta,
                 "meta": {
                     "id_paketkelas": id_paketkelas,
-                    "filter": "BULAN" if bulan else "KESELURUHAN",
-                    "bulan": bulan.strftime("%Y-%m") if bulan else None,
-                    "daftar_bulan": result["daftar_bulan"],
+                    **rekap_meta(bulan, result["daftar_bulan"]),
                     **ringkasan_rekap_kelas(peserta)
                 }
             }, 200
@@ -1538,19 +1582,11 @@ class AbsensiRekapKelompokResource(Resource):
     def get(self, id_kelompok):
         """Akses: mentor yang punya jadwal aktif di kelompok, Rekap kehadiran per peserta dari semua jadwal kelompok"""
 
-        bulan, error = parse_bulan_rekap()
-
-        if error:
-            return error
-
         try:
-            kelompok = get_kelompok_rekap(get_jwt_identity(), id_kelompok)
+            bulan, kelompok, error = resolve_rekap_kelompok_request(id_kelompok)
 
-            if not kelompok:
-                return {
-                    "status": "error",
-                    "message": "Kelompok tidak ditemukan atau Anda tidak punya jadwal di kelompok tersebut"
-                }, 404
+            if error:
+                return error
 
             result = get_rekap_absensi_kelompok(id_kelompok, bulan)
             peserta = result["peserta"]
@@ -1560,13 +1596,98 @@ class AbsensiRekapKelompokResource(Resource):
                 "data": peserta,
                 "meta": {
                     **kelompok,
-                    "filter": "BULAN" if bulan else "KESELURUHAN",
-                    "bulan": bulan.strftime("%Y-%m") if bulan else None,
-                    "daftar_bulan": result["daftar_bulan"],
+                    **rekap_meta(bulan, result["daftar_bulan"]),
                     **ringkasan_rekap_kelas(peserta)
                 }
             }, 200
 
         except SQLAlchemyError as e:
             print(f"[GET /absensi/rekap/kelompok/{id_kelompok}] Error: {e}")
+            return {"status": "error", "message": "Internal server error"}, 500
+
+
+@absensi_ns.route("/rekap/kelas/<int:id_paketkelas>/sesi")
+class AbsensiRekapKelasSesiResource(Resource):
+
+    @role_required("mentor")
+    @absensi_ns.expect(rekap_kelas_parser)
+    def get(self, id_paketkelas):
+        """Akses: mentor (wali kelas), Rekap kehadiran per sesi (jadwal kelas + kelompok yang diikuti pesertanya)"""
+
+        bulan, error = resolve_rekap_kelas_request(id_paketkelas)
+
+        if error:
+            return error
+
+        try:
+            result = get_rekap_sesi_kelas(id_paketkelas, bulan)
+            return rekap_sesi_response(result, bulan, {"id_paketkelas": id_paketkelas})
+
+        except SQLAlchemyError as e:
+            print(f"[GET /absensi/rekap/kelas/{id_paketkelas}/sesi] Error: {e}")
+            return {"status": "error", "message": "Internal server error"}, 500
+
+
+@absensi_ns.route("/rekap/kelas/<int:id_paketkelas>/peserta/<int:id_peserta>")
+class AbsensiRiwayatPesertaKelasResource(Resource):
+
+    @role_required("mentor")
+    @absensi_ns.expect(rekap_kelas_parser)
+    def get(self, id_paketkelas, id_peserta):
+        """Akses: mentor (wali kelas), Riwayat kehadiran satu peserta (online + offline)"""
+
+        bulan, error = resolve_rekap_kelas_request(id_paketkelas)
+
+        if error:
+            return error
+
+        try:
+            result = get_riwayat_peserta_kelas(id_paketkelas, id_peserta, bulan)
+            return riwayat_peserta_response(result, bulan, {"id_paketkelas": id_paketkelas})
+
+        except SQLAlchemyError as e:
+            print(f"[GET /absensi/rekap/kelas/{id_paketkelas}/peserta] Error: {e}")
+            return {"status": "error", "message": "Internal server error"}, 500
+
+
+@absensi_ns.route("/rekap/kelompok/<int:id_kelompok>/sesi")
+class AbsensiRekapKelompokSesiResource(Resource):
+
+    @role_required("mentor")
+    @absensi_ns.expect(rekap_kelas_parser)
+    def get(self, id_kelompok):
+        """Akses: mentor yang punya jadwal aktif di kelompok, Rekap kehadiran per sesi kelompok"""
+
+        try:
+            bulan, kelompok, error = resolve_rekap_kelompok_request(id_kelompok)
+
+            if error:
+                return error
+
+            return rekap_sesi_response(get_rekap_sesi_kelompok(id_kelompok, bulan), bulan, kelompok)
+
+        except SQLAlchemyError as e:
+            print(f"[GET /absensi/rekap/kelompok/{id_kelompok}/sesi] Error: {e}")
+            return {"status": "error", "message": "Internal server error"}, 500
+
+
+@absensi_ns.route("/rekap/kelompok/<int:id_kelompok>/peserta/<int:id_peserta>")
+class AbsensiRiwayatPesertaKelompokResource(Resource):
+
+    @role_required("mentor")
+    @absensi_ns.expect(rekap_kelas_parser)
+    def get(self, id_kelompok, id_peserta):
+        """Akses: mentor yang punya jadwal aktif di kelompok, Riwayat kehadiran satu peserta di kelompok"""
+
+        try:
+            bulan, kelompok, error = resolve_rekap_kelompok_request(id_kelompok)
+
+            if error:
+                return error
+
+            result = get_riwayat_peserta_kelompok(id_kelompok, id_peserta, bulan)
+            return riwayat_peserta_response(result, bulan, kelompok)
+
+        except SQLAlchemyError as e:
+            print(f"[GET /absensi/rekap/kelompok/{id_kelompok}/peserta] Error: {e}")
             return {"status": "error", "message": "Internal server error"}, 500

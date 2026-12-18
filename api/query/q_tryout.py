@@ -6,6 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ..utils.helper import enrich_datetime_fields, normalize_access_datetime, serialize_datetime_uuid, serialize_row, serialize_value, split_datetime_fields
 from ..utils.config import get_connection, get_wita
+from .q_absensi import format_no_hp
 
 
 """#=== query helper ===#"""
@@ -1057,7 +1058,7 @@ _TUNGGAKAN_SUMBER = {
     "kelas": {
         "__TRYOUT_FROM__": "to_paketkelas tp",
         "__TRYOUT_WHERE__": "tp.id_paketkelas = :id_paketkelas",
-        "__PESERTA__": """SELECT DISTINCT ps.id_user, u.nama
+        "__PESERTA__": """SELECT DISTINCT ps.id_user, u.nama, u.email, u.no_hp
                     FROM pesertakelas ps
                     JOIN users u ON u.id_user = ps.id_user AND u.status = 1
                     WHERE ps.id_paketkelas = :id_paketkelas
@@ -1066,7 +1067,7 @@ _TUNGGAKAN_SUMBER = {
     "booster": {
         "__TRYOUT_FROM__": "booster_tryout tp",
         "__TRYOUT_WHERE__": "tp.id_booster = :id_booster",
-        "__PESERTA__": """SELECT DISTINCT bp.id_peserta AS id_user, u.nama
+        "__PESERTA__": """SELECT DISTINCT bp.id_peserta AS id_user, u.nama, u.email, u.no_hp
                     FROM booster_peserta bp
                     JOIN users u ON u.id_user = bp.id_peserta AND u.status = 1
                     WHERE bp.id_booster = :id_booster
@@ -1085,6 +1086,8 @@ def get_tunggakan_monitoring(id_paketkelas: int = None, id_user: int = None, id_
     """
     Monitoring tunggakan soal tryout berdasarkan paket kelas.
 
+    Tryout yang aksesnya belum dimulai tidak dihitung; yang sudah berakhir tetap dihitung.
+
     Jika id_user tidak diberikan:
         return summary seluruh peserta dalam kelas.
 
@@ -1095,6 +1098,8 @@ def get_tunggakan_monitoring(id_paketkelas: int = None, id_user: int = None, id_
     engine = get_connection()
     sumber = "booster" if id_booster is not None else "kelas"
     target = {"id_booster": id_booster} if id_booster is not None else {"id_paketkelas": id_paketkelas}
+    now = get_wita()
+    target["now"] = now
 
     try:
         with engine.connect() as conn:
@@ -1103,7 +1108,8 @@ def get_tunggakan_monitoring(id_paketkelas: int = None, id_user: int = None, id_
             if id_user is not None:
                 query = _tunggakan_sql("""
                     WITH tryout_soal AS (
-                        SELECT t.id_tryout, t.judul, COUNT(DISTINCT st.id_soaltryout) AS total_soal
+                        SELECT t.id_tryout, t.judul, t.access_start_at, t.access_end_at,
+                            COUNT(DISTINCT st.id_soaltryout) AS total_soal
                         FROM __TRYOUT_FROM__
                         JOIN tryout t ON t.id_tryout = tp.id_tryout
                         LEFT JOIN soaltryout st ON st.id_tryout = t.id_tryout AND st.status = 1
@@ -1111,7 +1117,8 @@ def get_tunggakan_monitoring(id_paketkelas: int = None, id_user: int = None, id_
                           AND tp.status = 1
                           AND t.status = 1
                           AND t.visibility = 'open'
-                        GROUP BY t.id_tryout, t.judul
+                          AND (t.access_start_at IS NULL OR t.access_start_at <= :now)
+                        GROUP BY t.id_tryout, t.judul, t.access_start_at, t.access_end_at
                     ),
                     answered_questions AS (
                         SELECT h.id_tryout, COUNT(DISTINCT question_id) AS soal_dikerjakan
@@ -1126,6 +1133,8 @@ def get_tunggakan_monitoring(id_paketkelas: int = None, id_user: int = None, id_
                     SELECT
                         ts.id_tryout,
                         ts.judul,
+                        ts.access_start_at,
+                        ts.access_end_at,
                         ts.total_soal,
                         COALESCE(aq.soal_dikerjakan, 0) AS soal_dikerjakan
                     FROM tryout_soal ts
@@ -1150,6 +1159,9 @@ def get_tunggakan_monitoring(id_paketkelas: int = None, id_user: int = None, id_
                     tryouts.append({
                         "id_tryout": row["id_tryout"],
                         "judul": row["judul"],
+                        "access_start_at": row["access_start_at"].isoformat() if row["access_start_at"] else None,
+                        "access_end_at": row["access_end_at"].isoformat() if row["access_end_at"] else None,
+                        "sudah_berakhir": bool(row["access_end_at"] and row["access_end_at"] < now),
                         "total_soal": total,
                         "soal_dikerjakan": answered,
                         "tunggakan": outstanding,
@@ -1186,6 +1198,7 @@ def get_tunggakan_monitoring(id_paketkelas: int = None, id_user: int = None, id_
                       AND tp.status = 1
                       AND t.status = 1
                       AND t.visibility = 'open'
+                      AND (t.access_start_at IS NULL OR t.access_start_at <= :now)
                     GROUP BY t.id_tryout
                 ),
                 peserta AS (
@@ -1208,15 +1221,15 @@ def get_tunggakan_monitoring(id_paketkelas: int = None, id_user: int = None, id_
                 peserta_progress AS (
                     SELECT
                         p.id_user,
-                        p.nama,
+                        p.nama, p.email, p.no_hp,
                         COALESCE(tk.total_soal, 0) AS total_soal,
                         COALESCE(SUM(aq.soal_dikerjakan), 0) AS soal_dikerjakan
                     FROM peserta p
                     CROSS JOIN total_kewajiban tk
                     LEFT JOIN answered_questions aq ON aq.id_user = p.id_user
-                    GROUP BY p.id_user, p.nama, tk.total_soal
+                    GROUP BY p.id_user, p.nama, p.email, p.no_hp, tk.total_soal
                 )
-                SELECT id_user, nama, total_soal, soal_dikerjakan
+                SELECT id_user, nama, email, no_hp, total_soal, soal_dikerjakan
                 FROM peserta_progress
                 ORDER BY (total_soal - soal_dikerjakan) DESC, nama ASC
             """, sumber)
@@ -1235,6 +1248,8 @@ def get_tunggakan_monitoring(id_paketkelas: int = None, id_user: int = None, id_
                 peserta.append({
                     "id_user": row["id_user"],
                     "nama": row["nama"],
+                    "email": row["email"],
+                    "no_hp": format_no_hp(row["no_hp"]),
                     "total_soal": total,
                     "soal_dikerjakan": answered,
                     "tunggakan": outstanding,

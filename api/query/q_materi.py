@@ -3,6 +3,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ..utils.helper import serialize_row
 from ..utils.config import get_connection, get_wita
+from .q_absensi import format_no_hp
 
 
 """#=== helper ===#"""
@@ -477,6 +478,21 @@ def update_materi_downloadable(id_materi, is_downloadable):
         return None
 
 
+# LEFT JOIN: peserta tetap ada walau kelasnya belum punya materi terbuka
+MATERI_PROGRESS_FROM = """
+                FROM pesertakelas ps
+                JOIN users u ON u.id_user = ps.id_user AND u.status = 1
+                LEFT JOIN (
+                    modulkelas mkls
+                    JOIN modul mo ON mo.id_modul = mkls.id_modul AND mo.status = 1
+                    JOIN materi m ON m.id_modul = mo.id_modul AND m.status = 1 AND m.visibility = 'open'
+                ) ON mkls.id_paketkelas = ps.id_paketkelas AND mkls.status = 1
+                    AND (CAST(:id_modul AS INTEGER) IS NULL OR mo.id_modul = CAST(:id_modul AS INTEGER))
+                LEFT JOIN materi_progress mp ON mp.id_user = ps.id_user AND mp.id_materi = m.id_materi
+                WHERE ps.id_paketkelas = :id_paketkelas AND ps.status = 1
+"""
+
+
 def get_materi_progress_monitoring(id_paketkelas, id_user=None, id_modul=None, page=1, limit=20):
     """
     Monitoring progress materi peserta berdasarkan paket kelas.
@@ -500,40 +516,27 @@ def get_materi_progress_monitoring(id_paketkelas, id_user=None, id_modul=None, p
 
     try:
         with engine.connect() as conn:
-            base_query = """
-                FROM pesertakelas ps
-                JOIN users u ON u.id_user = ps.id_user AND u.status = 1
-                JOIN paketkelas pk ON pk.id_paketkelas = ps.id_paketkelas
-                JOIN modulkelas mkls ON mkls.id_paketkelas = pk.id_paketkelas AND mkls.status = 1
-                JOIN modul mo ON mo.id_modul = mkls.id_modul AND mo.status = 1
-                JOIN materi m ON m.id_modul = mo.id_modul AND m.status = 1 AND m.visibility = 'open'
-                LEFT JOIN materi_progress mp ON mp.id_user = ps.id_user AND mp.id_materi = m.id_materi
-                WHERE ps.id_paketkelas = :id_paketkelas AND ps.status = 1
-            """
-
-            params = {"id_paketkelas": id_paketkelas, "limit": limit, "offset": offset}
+            base_query = MATERI_PROGRESS_FROM
+            params = {"id_paketkelas": id_paketkelas, "id_modul": id_modul}
 
             if id_user is not None:
                 base_query += " AND ps.id_user = :id_user"
                 params["id_user"] = id_user
 
-            if id_modul is not None:
-                base_query += " AND mo.id_modul = :id_modul"
-                params["id_modul"] = id_modul
-
             data_query = text(f"""
                 SELECT
                     ps.id_user,
-                    u.nama,
+                    u.nama, u.email, u.no_hp,
                     COUNT(DISTINCT m.id_materi) AS total_materi,
-                    COUNT(DISTINCT mp.id_materi) AS materi_dibuka
+                    COUNT(DISTINCT mp.id_materi) AS materi_dibuka,
+                    MAX(mp.last_opened_at) AS last_opened_at
                 {base_query}
-                GROUP BY ps.id_user, u.nama
-                ORDER BY u.nama ASC
+                GROUP BY ps.id_user, u.nama, u.email, u.no_hp
+                ORDER BY u.nama ASC, ps.id_user ASC
                 LIMIT :limit OFFSET :offset
             """)
 
-            rows = conn.execute(data_query, params).mappings().fetchall()
+            rows = conn.execute(data_query, {**params, "limit": limit, "offset": offset}).mappings().fetchall()
             data = []
 
             for row in rows:
@@ -545,6 +548,9 @@ def get_materi_progress_monitoring(id_paketkelas, id_user=None, id_modul=None, p
                 data.append({
                     "id_user": row["id_user"],
                     "nama": row["nama"],
+                    "email": row["email"],
+                    "no_hp": format_no_hp(row["no_hp"]),
+                    "last_opened_at": row["last_opened_at"].isoformat() if row["last_opened_at"] else None,
                     "total_materi": total_materi,
                     "materi_dibuka": materi_dibuka,
                     "materi_belum_dibuka": materi_belum_dibuka,
@@ -552,14 +558,7 @@ def get_materi_progress_monitoring(id_paketkelas, id_user=None, id_modul=None, p
                 })
 
             count_query = text(f"SELECT COUNT(DISTINCT ps.id_user) {base_query}")
-            count_params = {"id_paketkelas": id_paketkelas}
-
-            if id_user is not None:
-                count_params["id_user"] = id_user
-            if id_modul is not None:
-                count_params["id_modul"] = id_modul
-
-            total = conn.execute(count_query, count_params).scalar()
+            total = conn.execute(count_query, params).scalar()
 
             return {"data": data, "total": total or 0, "page": page, "limit": limit}
 
@@ -568,3 +567,66 @@ def get_materi_progress_monitoring(id_paketkelas, id_user=None, id_modul=None, p
         return None
 
 
+def get_materi_progress_peserta(id_paketkelas, id_user):
+    """Materi terbuka satu peserta per modul; None bila bukan peserta aktif kelas itu."""
+    engine = get_connection()
+
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(text(f"""
+                SELECT DISTINCT
+                    ps.id_user, u.nama, u.email, u.no_hp, mo.id_modul, mo.judul AS nama_modul,
+                    m.id_materi, m.judul, m.tipe_materi, mp.first_opened_at, mp.last_opened_at
+                {MATERI_PROGRESS_FROM}
+                  AND ps.id_user = :id_user
+                ORDER BY mo.id_modul, m.id_materi
+            """), {
+                "id_paketkelas": id_paketkelas,
+                "id_user": id_user,
+                "id_modul": None
+            }).mappings().fetchall()
+
+    except SQLAlchemyError as e:
+        print(f"[get_materi_progress_peserta] Error: {e}")
+        raise
+
+    if not rows:
+        return None
+
+    modul = {}
+
+    for row in rows:
+        # Kelas tanpa materi terbuka tetap punya satu baris dengan id_materi kosong
+        if row["id_materi"] is None:
+            continue
+
+        item = modul.setdefault(row["id_modul"], {
+            "id_modul": row["id_modul"], "nama_modul": row["nama_modul"], "materi": []
+        })
+        item["materi"].append({
+            "id_materi": row["id_materi"],
+            "judul": row["judul"],
+            "tipe_materi": row["tipe_materi"],
+            "sudah_dibuka": row["first_opened_at"] is not None,
+            "first_opened_at": row["first_opened_at"].isoformat() if row["first_opened_at"] else None,
+            "last_opened_at": row["last_opened_at"].isoformat() if row["last_opened_at"] else None
+        })
+
+    def hitung(materi):
+        total = len(materi)
+        dibuka = sum(item["sudah_dibuka"] for item in materi)
+        return {
+            "total_materi": total,
+            "materi_dibuka": dibuka,
+            "materi_belum_dibuka": total - dibuka,
+            "progress_percentage": round(dibuka / total * 100, 2) if total else 0
+        }
+
+    return {
+        "id_user": rows[0]["id_user"],
+        "nama": rows[0]["nama"],
+        "email": rows[0]["email"],
+        "no_hp": format_no_hp(rows[0]["no_hp"]),
+        "summary": hitung([materi for item in modul.values() for materi in item["materi"]]),
+        "modul": [{**item, **hitung(item["materi"])} for item in modul.values()]
+    }

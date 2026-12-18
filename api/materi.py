@@ -486,3 +486,29 @@ class MateriProgressMonitoringResource(Resource):
         except Exception as e:
             print(f"[MateriProgressMonitoringResource] Error: {e}")
             return {"status": "error", "message": "Internal server error"}, 500
+
+
+@materi_ns.route("/progress/monitoring/<int:id_user>")
+class MateriProgressPesertaResource(Resource):
+
+    @materi_ns.doc(params={"id_paketkelas": "ID paket kelas (wajib)"})
+    @role_required(['admin', 'mentor'])
+    def get(self, id_user):
+        """Akses: admin, mentor (wali kelas). Materi yang sudah & belum dibuka satu peserta, per modul."""
+        id_paketkelas = request.args.get("id_paketkelas", type=int)
+
+        if not id_paketkelas or id_paketkelas <= 0:
+            return {"status": "error", "message": "ID paket kelas tidak valid"}, 400
+
+        if get_jwt().get("role") == "mentor" and not is_wali_kelas(get_jwt_identity(), id_paketkelas):
+            return {"status": "error", "message": "Anda bukan wali kelas tersebut"}, 403
+
+        try:
+            result = get_materi_progress_peserta(id_paketkelas, id_user)
+        except SQLAlchemyError:
+            return {"status": "error", "message": "Gagal mengambil progress materi peserta"}, 500
+
+        if result is None:
+            return {"status": "error", "message": "Peserta tidak terdaftar pada paket kelas ini"}, 404
+
+        return {"status": "success", "data": result}, 200

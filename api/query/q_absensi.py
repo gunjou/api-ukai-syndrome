@@ -1789,123 +1789,316 @@ def get_absensi_by_jadwal_v2(id_jadwal):
 # ============================================================================ #
 # Jadwal yang dihitung per peserta:
 # - jadwal kelas      -> semua peserta aktif kelas tsb
-# - jadwal kelompok   -> anggota aktif kelompok (kelompok se-batch dengan kelas)
-# Jadwal yang sudah dimulai tanpa absen = ALPHA; yang belum dimulai = belum terlaksana.
+# - jadwal kelompok   -> anggota aktif kelompok (kelompok se-batch dengan kelas), sejak tanggal bergabung
+# - jadwal kelompok yang sudah punya catatan absen tetap dihitung, walau peserta sudah pindah kelompok
+# Status tanpa catatan absen: lihat REKAP_KEHADIRAN_CTE.
 
-def get_rekap_absensi_kelas(id_paketkelas, bulan=None):
-    engine = get_connection()
+REKAP_JADWAL_KOLOM = """
+    j.id_jadwal, j.id_paketkelas, j.id_kelompok, j.id_mentor, j.type_pertemuan, j.topik,
+    COALESCE(j.tanggal_reschedule, j.tanggal) AS tanggal_efektif,
+    COALESCE(j.waktu_mulai_reschedule, j.waktu_mulai) AS waktu_mulai_efektif,
+    COALESCE(j.waktu_selesai_reschedule, j.waktu_selesai) AS waktu_selesai_efektif,
+    COALESCE(j.tanggal_reschedule, j.tanggal)
+        + COALESCE(j.waktu_mulai_reschedule, j.waktu_mulai) AS mulai_efektif
+"""
 
-    try:
-        with engine.connect() as conn:
-            # target = pasangan (peserta, jadwal aktif) yang wajib dihadiri peserta kelas.
-            base_cte = """
-                WITH jadwal AS (
-                    SELECT
-                        j.id_jadwal, j.id_paketkelas, j.id_kelompok, j.type_pertemuan,
-                        COALESCE(j.tanggal_reschedule, j.tanggal) AS tanggal_efektif,
-                        COALESCE(j.tanggal_reschedule, j.tanggal)
-                            + COALESCE(j.waktu_mulai_reschedule, j.waktu_mulai) AS mulai_efektif
-                    FROM jadwal_kelas j
-                    LEFT JOIN kelompok_belajar kb
-                        ON kb.id_kelompok = j.id_kelompok
-                       AND kb.status = 1
-                    WHERE j.status = 1
-                      AND (
-                          j.id_paketkelas = :id_paketkelas
-                          OR kb.id_batch = (
-                              SELECT id_batch FROM paketkelas WHERE id_paketkelas = :id_paketkelas
-                          )
-                      )
-                ),
-                peserta AS (
-                    SELECT u.id_user, u.nama, u.nickname, u.no_hp
-                    FROM pesertakelas pks
-                    INNER JOIN users u
-                        ON u.id_user = pks.id_user
-                       AND u.role = 'peserta'
-                       AND u.status = 1
-                    WHERE pks.id_paketkelas = :id_paketkelas
-                      AND pks.status = 1
-                ),
-                target AS (
-                    SELECT p.id_user, j.id_jadwal, j.type_pertemuan, j.tanggal_efektif, j.mulai_efektif
-                    FROM peserta p
-                    INNER JOIN jadwal j
-                        ON j.id_paketkelas = :id_paketkelas
-
-                    UNION
-
-                    SELECT p.id_user, j.id_jadwal, j.type_pertemuan, j.tanggal_efektif, j.mulai_efektif
+# shortcut: created_at = tanggal gabung pertama. Peserta yang keluar lalu kembali ke kelompok yang
+# sama juga dihitung selama ia keluar; perlu tabel riwayat keanggotaan bila itu harus tepat.
+REKAP_TARGET_KELOMPOK = """
+                    SELECT p.id_user, j.id_jadwal
                     FROM peserta p
                     INNER JOIN kelompok_belajar_peserta kbp
                         ON kbp.id_peserta = p.id_user
                        AND kbp.status = 1
                     INNER JOIN jadwal j
                         ON j.id_kelompok = kbp.id_kelompok
-                )
-            """
+                       AND j.tanggal_efektif >= CAST(kbp.created_at AS DATE)
 
-            # Semua bulan dalam periode batch kelas (untuk dropdown filter bulan di FE)
-            daftar_bulan = conn.execute(text("""
+                    UNION
+
+                    SELECT p.id_user, j.id_jadwal
+                    FROM peserta p
+                    INNER JOIN absensi_peserta ap
+                        ON ap.id_peserta = p.id_user
+                       AND ap.status = 1
+                    INNER JOIN jadwal j
+                        ON j.id_jadwal = ap.id_jadwal
+                       AND j.id_kelompok IS NOT NULL
+"""
+
+# target = pasangan (peserta, jadwal aktif) yang wajib dihadiri
+REKAP_KELAS_CTE = f"""
+                WITH jadwal AS (
+                    SELECT {REKAP_JADWAL_KOLOM}
+                    FROM jadwal_kelas j
+                    LEFT JOIN kelompok_belajar kb
+                        ON kb.id_kelompok = j.id_kelompok
+                       AND kb.status = 1
+                    WHERE j.status = 1
+                      AND (
+                          j.id_paketkelas = :id_target
+                          OR kb.id_batch = (
+                              SELECT id_batch FROM paketkelas WHERE id_paketkelas = :id_target
+                          )
+                      )
+                ),
+                peserta AS (
+                    SELECT u.id_user, u.nama, u.nickname, u.no_hp, u.email, kel.id_kelompok, kel.nama_kelompok
+                    FROM pesertakelas pks
+                    INNER JOIN users u
+                        ON u.id_user = pks.id_user
+                       AND u.role = 'peserta'
+                       AND u.status = 1
+                    INNER JOIN paketkelas pk
+                        ON pk.id_paketkelas = pks.id_paketkelas
+                    LEFT JOIN LATERAL (
+                        SELECT kb.id_kelompok, kb.nama_kelompok
+                        FROM kelompok_belajar_peserta kbp
+                        INNER JOIN kelompok_belajar kb
+                            ON kb.id_kelompok = kbp.id_kelompok
+                           AND kb.status = 1
+                           AND kb.id_batch = pk.id_batch
+                        WHERE kbp.id_peserta = u.id_user
+                          AND kbp.status = 1
+                        ORDER BY kbp.id_kelompok_peserta DESC
+                        LIMIT 1
+                    ) kel ON TRUE
+                    WHERE pks.id_paketkelas = :id_target
+                      AND pks.status = 1
+                      AND (CAST(:id_peserta AS INTEGER) IS NULL OR u.id_user = CAST(:id_peserta AS INTEGER))
+                ),
+                target AS (
+                    SELECT p.id_user, j.id_jadwal
+                    FROM peserta p
+                    INNER JOIN jadwal j
+                        ON j.id_paketkelas = :id_target
+
+                    UNION
+                    {REKAP_TARGET_KELOMPOK}
+                )
+"""
+
+REKAP_KELOMPOK_CTE = f"""
+                WITH jadwal AS (
+                    SELECT {REKAP_JADWAL_KOLOM}
+                    FROM jadwal_kelas j
+                    WHERE j.id_kelompok = :id_target
+                      AND j.status = 1
+                ),
+                peserta AS (
+                    SELECT DISTINCT
+                        u.id_user, u.nama, u.nickname, u.no_hp, u.email, kb.id_kelompok, kb.nama_kelompok
+                    FROM kelompok_belajar_peserta kbp
+                    INNER JOIN kelompok_belajar kb
+                        ON kb.id_kelompok = kbp.id_kelompok
+                    INNER JOIN users u
+                        ON u.id_user = kbp.id_peserta
+                       AND u.role = 'peserta'
+                       AND u.status = 1
+                    WHERE kbp.id_kelompok = :id_target
+                      AND kbp.status = 1
+                      AND (CAST(:id_peserta AS INTEGER) IS NULL OR u.id_user = CAST(:id_peserta AS INTEGER))
+                ),
+                target AS (
+                    {REKAP_TARGET_KELOMPOK}
+                )
+"""
+
+# Status per (peserta, jadwal). Tanpa catatan absen:
+# - belum dimulai                    -> BELUM
+# - sudah dimulai, mentor check-in   -> ALPHA
+# - sudah dimulai, mentor tidak      -> BELUM_DICATAT (tidak masuk persentase)
+# Absensi susulan dihitung sesuai status_kehadiran-nya tanpa menunggu verifikasi (keputusan 2026-12-18).
+REKAP_KEHADIRAN_CTE = """,
+                kehadiran AS (
+                    SELECT
+                        t.id_user, j.*, ap.jenis_absensi,
+                        (j.mulai_efektif <= :now) AS sudah_dimulai,
+                        (am.id_jadwal IS NOT NULL) AS mentor_check_in,
+                        CASE
+                            WHEN ap.id_absensi_peserta IS NOT NULL THEN ap.status_kehadiran
+                            WHEN j.mulai_efektif > :now THEN 'BELUM'
+                            WHEN am.id_jadwal IS NOT NULL THEN 'ALPHA'
+                            ELSE 'BELUM_DICATAT'
+                        END AS status_kehadiran
+                    FROM target t
+                    INNER JOIN jadwal j
+                        ON j.id_jadwal = t.id_jadwal
+                    LEFT JOIN absensi_peserta ap
+                        ON ap.id_jadwal = t.id_jadwal
+                       AND ap.id_peserta = t.id_user
+                       AND ap.status = 1
+                    LEFT JOIN absensi_mentor am
+                        ON am.id_jadwal = t.id_jadwal
+                       AND am.status = 1
+                       AND am.check_in_at IS NOT NULL
+                    WHERE (
+                          CAST(:bulan AS DATE) IS NULL
+                          OR DATE_TRUNC('month', j.tanggal_efektif) = CAST(:bulan AS DATE)
+                      )
+                )
+"""
+
+# Semua bulan dalam periode batch (untuk dropdown filter bulan di FE)
+REKAP_BULAN_SQL = """
                 SELECT TO_CHAR(bln, 'YYYY-MM') AS bulan
-                FROM paketkelas pk
+                FROM {tabel} x
                 INNER JOIN batch b
-                    ON b.id_batch = pk.id_batch
+                    ON b.id_batch = x.id_batch
                 CROSS JOIN LATERAL generate_series(
                     DATE_TRUNC('month', b.tanggal_mulai),
                     DATE_TRUNC('month', b.tanggal_selesai),
                     INTERVAL '1 month'
                 ) AS bln
-                WHERE pk.id_paketkelas = :id_paketkelas
+                WHERE x.{kolom} = :id_target
                 ORDER BY bln
-            """), {"id_paketkelas": id_paketkelas}).scalars().all()
+"""
 
-            # Semua jadwal periode; yang belum dimulai berstatus BELUM
-            rows = conn.execute(text(f"""
-                {base_cte},
-                kehadiran AS (
-                    SELECT
-                        t.id_user, t.type_pertemuan,
-                        -- sudah absen -> statusnya; sudah dimulai tanpa absen -> ALPHA;
-                        -- belum dimulai -> BELUM (tidak dihitung alpha)
-                        CASE
-                            WHEN ap.id_absensi_peserta IS NOT NULL THEN ap.status_kehadiran
-                            WHEN t.mulai_efektif <= :now THEN 'ALPHA'
-                            ELSE 'BELUM'
-                        END AS status_kehadiran
-                    FROM target t
-                    LEFT JOIN absensi_peserta ap
-                        ON ap.id_jadwal = t.id_jadwal
-                       AND ap.id_peserta = t.id_user
-                       AND ap.status = 1
-                    WHERE (
-                          CAST(:bulan AS DATE) IS NULL
-                          OR DATE_TRUNC('month', t.tanggal_efektif) = CAST(:bulan AS DATE)
-                      )
-                )
+REKAP_KELAS = (REKAP_KELAS_CTE, REKAP_BULAN_SQL.format(tabel="paketkelas", kolom="id_paketkelas"))
+REKAP_KELOMPOK = (REKAP_KELOMPOK_CTE, REKAP_BULAN_SQL.format(tabel="kelompok_belajar", kolom="id_kelompok"))
+
+
+def _query_rekap(sumber, select_sql, id_target, bulan=None, id_peserta=None):
+    """sumber: REKAP_KELAS / REKAP_KELOMPOK. Return (daftar_bulan, rows)."""
+    cte, bulan_sql = sumber
+    engine = get_connection()
+
+    try:
+        with engine.connect() as conn:
+            daftar_bulan = conn.execute(text(bulan_sql), {"id_target": id_target}).scalars().all()
+            rows = conn.execute(text(cte + REKAP_KEHADIRAN_CTE + select_sql), {
+                "id_target": id_target,
+                "id_peserta": id_peserta,
+                "bulan": bulan,
+                "now": get_wib()
+            }).mappings().fetchall()
+
+            return daftar_bulan, rows
+
+    except SQLAlchemyError as e:
+        print(f"[_query_rekap] Error: {e}")
+        raise
+
+
+def _get_rekap_absensi(sumber, id_target, bulan):
+    daftar_bulan, rows = _query_rekap(sumber, """
                 SELECT
-                    p.id_user AS id_peserta, p.nama, p.nickname, p.no_hp,
+                    p.id_user AS id_peserta, p.nama, p.nickname, p.no_hp, p.email, p.id_kelompok, p.nama_kelompok,
                     k.type_pertemuan, k.status_kehadiran,
                     COUNT(k.id_user) AS jumlah
                 FROM peserta p
                 LEFT JOIN kehadiran k
                     ON k.id_user = p.id_user
-                GROUP BY p.id_user, p.nama, p.nickname, p.no_hp, k.type_pertemuan, k.status_kehadiran
-                ORDER BY p.nama ASC, p.id_user ASC
-            """), {
-                "id_paketkelas": id_paketkelas,
-                "bulan": bulan,
-                "now": get_wib()
-            }).mappings().fetchall()
+                GROUP BY p.id_user, p.nama, p.nickname, p.no_hp, p.email, p.id_kelompok, p.nama_kelompok,
+                    k.type_pertemuan, k.status_kehadiran
+    """, id_target, bulan)
 
-            return {
-                "daftar_bulan": daftar_bulan,
-                "peserta": build_rekap_peserta(rows)
-            }
+    return {"daftar_bulan": daftar_bulan, "peserta": build_rekap_peserta(rows)}
 
-    except SQLAlchemyError as e:
-        print(f"[get_rekap_absensi_kelas] Error: {e}")
-        raise
+
+def get_rekap_absensi_kelas(id_paketkelas, bulan=None):
+    return _get_rekap_absensi(REKAP_KELAS, id_paketkelas, bulan)
+
+
+def get_rekap_absensi_kelompok(id_kelompok, bulan=None):
+    """Aturan hitungan sama dengan get_rekap_absensi_kelas, untuk semua jadwal kelompok (semua mentor)."""
+    return _get_rekap_absensi(REKAP_KELOMPOK, id_kelompok, bulan)
+
+
+def _get_rekap_sesi(sumber, id_target, bulan):
+    """Satu baris per jadwal; jumlahnya hanya peserta kelas / kelompok yang diminta."""
+    daftar_bulan, rows = _query_rekap(sumber, """
+                SELECT
+                    k.id_jadwal, k.tanggal_efektif, k.waktu_mulai_efektif, k.waktu_selesai_efektif,
+                    k.type_pertemuan, k.topik, k.id_mentor, um.nama AS nama_mentor,
+                    k.id_paketkelas, pk.nama_kelas, k.id_kelompok, kb.nama_kelompok,
+                    k.sudah_dimulai, k.mentor_check_in,
+                    COUNT(*) AS total_peserta,
+                    COUNT(*) FILTER (WHERE k.status_kehadiran = 'HADIR') AS hadir,
+                    COUNT(*) FILTER (WHERE k.status_kehadiran = 'IZIN') AS izin,
+                    COUNT(*) FILTER (WHERE k.status_kehadiran = 'SAKIT') AS sakit,
+                    COUNT(*) FILTER (WHERE k.status_kehadiran = 'ALPHA') AS alpha,
+                    COUNT(*) FILTER (WHERE k.status_kehadiran = 'BELUM_DICATAT') AS belum_dicatat
+                FROM kehadiran k
+                LEFT JOIN users um
+                    ON um.id_user = k.id_mentor
+                LEFT JOIN paketkelas pk
+                    ON pk.id_paketkelas = k.id_paketkelas
+                LEFT JOIN kelompok_belajar kb
+                    ON kb.id_kelompok = k.id_kelompok
+                GROUP BY k.id_jadwal, k.tanggal_efektif, k.waktu_mulai_efektif, k.waktu_selesai_efektif,
+                    k.type_pertemuan, k.topik, k.id_mentor, um.nama, k.id_paketkelas, pk.nama_kelas,
+                    k.id_kelompok, kb.nama_kelompok, k.sudah_dimulai, k.mentor_check_in
+                ORDER BY k.tanggal_efektif, k.waktu_mulai_efektif, k.id_jadwal
+    """, id_target, bulan)
+
+    return {"daftar_bulan": daftar_bulan, "sesi": [serialize_value(row) for row in rows]}
+
+
+def get_rekap_sesi_kelas(id_paketkelas, bulan=None):
+    return _get_rekap_sesi(REKAP_KELAS, id_paketkelas, bulan)
+
+
+def get_rekap_sesi_kelompok(id_kelompok, bulan=None):
+    return _get_rekap_sesi(REKAP_KELOMPOK, id_kelompok, bulan)
+
+
+SESI_PESERTA_KOLOM = (
+    "id_jadwal", "tanggal_efektif", "waktu_mulai_efektif", "waktu_selesai_efektif", "type_pertemuan", "topik",
+    "id_mentor", "nama_mentor", "id_paketkelas", "nama_kelas", "id_kelompok", "nama_kelompok",
+    "mentor_check_in", "status_kehadiran", "jenis_absensi"
+)
+
+
+def _get_riwayat_peserta(sumber, id_target, id_peserta, bulan):
+    """Semua jadwal satu peserta + rekapnya; None bila bukan peserta aktif di kelas / kelompok itu."""
+    daftar_bulan, rows = _query_rekap(sumber, """
+                SELECT
+                    p.id_user AS id_peserta, p.nama, p.nickname, p.no_hp, p.email,
+                    p.id_kelompok AS id_kelompok_peserta, p.nama_kelompok AS nama_kelompok_peserta,
+                    k.id_jadwal, k.tanggal_efektif, k.waktu_mulai_efektif, k.waktu_selesai_efektif,
+                    k.type_pertemuan, k.topik, k.id_mentor, um.nama AS nama_mentor,
+                    k.id_paketkelas, pk.nama_kelas, k.id_kelompok, kb.nama_kelompok,
+                    k.mentor_check_in, k.status_kehadiran, k.jenis_absensi
+                FROM peserta p
+                LEFT JOIN kehadiran k
+                    ON k.id_user = p.id_user
+                LEFT JOIN users um
+                    ON um.id_user = k.id_mentor
+                LEFT JOIN paketkelas pk
+                    ON pk.id_paketkelas = k.id_paketkelas
+                LEFT JOIN kelompok_belajar kb
+                    ON kb.id_kelompok = k.id_kelompok
+                ORDER BY k.tanggal_efektif, k.waktu_mulai_efektif, k.id_jadwal
+    """, id_target, bulan, id_peserta)
+
+    if not rows:
+        return None
+
+    rekap = build_rekap_peserta([{
+        **row,
+        "id_kelompok": row["id_kelompok_peserta"],
+        "nama_kelompok": row["nama_kelompok_peserta"],
+        "jumlah": 1
+    } for row in rows])[0]
+
+    return {
+        "daftar_bulan": daftar_bulan,
+        "peserta": rekap,
+        # Peserta tanpa jadwal tetap punya satu baris dengan id_jadwal kosong
+        "sesi": [
+            serialize_value({key: row[key] for key in SESI_PESERTA_KOLOM})
+            for row in rows if row["id_jadwal"] is not None
+        ]
+    }
+
+
+def get_riwayat_peserta_kelas(id_paketkelas, id_peserta, bulan=None):
+    return _get_riwayat_peserta(REKAP_KELAS, id_paketkelas, id_peserta, bulan)
+
+
+def get_riwayat_peserta_kelompok(id_kelompok, id_peserta, bulan=None):
+    return _get_riwayat_peserta(REKAP_KELOMPOK, id_kelompok, id_peserta, bulan)
 
 
 def get_info_kelas_rekap(id_paketkelas):
@@ -1950,18 +2143,21 @@ def persen(bagian, total):
 
 def hitung_rekap(counter):
     """
-    total_pertemuan = semua jadwal periode, terlaksana = yang sudah dimulai.
+    total_pertemuan = semua jadwal periode, terlaksana = yang sudah dimulai dan ada catatannya.
+    belum_dicatat = sudah dimulai, tetapi mentor tidak check-in dan peserta tidak punya catatan.
     persentase_hadir dari terlaksana, persentase_keseluruhan dari total_pertemuan.
     """
     counter = dict(counter)
     belum = counter.pop("belum")
+    belum_dicatat = counter.pop("belum_dicatat")
     terlaksana = sum(counter.values())
-    total = terlaksana + belum
+    total = terlaksana + belum_dicatat + belum
 
     return {
         "total_pertemuan": total,
         "terlaksana": terlaksana,
         "belum_terlaksana": belum,
+        "belum_dicatat": belum_dicatat,
         **counter,
         "persentase_hadir": persen(counter["hadir"], terlaksana),
         "persentase_keseluruhan": persen(counter["hadir"], total)
@@ -2001,6 +2197,9 @@ def format_no_hp(no_hp):
     return angka
 
 
+STATUS_REKAP = ("hadir", "izin", "sakit", "alpha", "belum_dicatat", "belum")
+
+
 def build_rekap_peserta(rows):
     """Baris (peserta, tipe, status, jumlah) -> rekap per peserta, dipecah ONLINE / OFFLINE."""
     peserta = {}
@@ -2011,8 +2210,11 @@ def build_rekap_peserta(rows):
             "nama": format_nama(row["nama"]),
             "nickname": row["nickname"],
             "no_hp": format_no_hp(row["no_hp"]),
-            "ONLINE": dict.fromkeys(("hadir", "izin", "sakit", "alpha", "belum"), 0),
-            "OFFLINE": dict.fromkeys(("hadir", "izin", "sakit", "alpha", "belum"), 0),
+            "email": row["email"],
+            "id_kelompok": row["id_kelompok"],
+            "nama_kelompok": row["nama_kelompok"],
+            "ONLINE": dict.fromkeys(STATUS_REKAP, 0),
+            "OFFLINE": dict.fromkeys(STATUS_REKAP, 0),
         })
 
         # Peserta tanpa jadwal sama sekali tetap muncul dengan angka 0
@@ -2064,89 +2266,4 @@ def get_kelompok_rekap(id_mentor, id_kelompok):
 
     except SQLAlchemyError as e:
         print(f"[get_kelompok_rekap] Error: {e}")
-        raise
-
-
-def get_rekap_absensi_kelompok(id_kelompok, bulan=None):
-    """Aturan hitungan sama dengan get_rekap_absensi_kelas, untuk semua jadwal kelompok (semua mentor)."""
-    engine = get_connection()
-
-    try:
-        with engine.connect() as conn:
-            daftar_bulan = conn.execute(text("""
-                SELECT TO_CHAR(bln, 'YYYY-MM') AS bulan
-                FROM kelompok_belajar kb
-                INNER JOIN batch b
-                    ON b.id_batch = kb.id_batch
-                CROSS JOIN LATERAL generate_series(
-                    DATE_TRUNC('month', b.tanggal_mulai),
-                    DATE_TRUNC('month', b.tanggal_selesai),
-                    INTERVAL '1 month'
-                ) AS bln
-                WHERE kb.id_kelompok = :id_kelompok
-                ORDER BY bln
-            """), {"id_kelompok": id_kelompok}).scalars().all()
-
-            rows = conn.execute(text("""
-                WITH peserta AS (
-                    SELECT DISTINCT u.id_user, u.nama, u.nickname, u.no_hp, u.email
-                    FROM kelompok_belajar_peserta kbp
-                    INNER JOIN users u
-                        ON u.id_user = kbp.id_peserta
-                       AND u.role = 'peserta'
-                       AND u.status = 1
-                    WHERE kbp.id_kelompok = :id_kelompok
-                      AND kbp.status = 1
-                ),
-                jadwal AS (
-                    SELECT
-                        j.id_jadwal, j.type_pertemuan,
-                        COALESCE(j.tanggal_reschedule, j.tanggal)
-                            + COALESCE(j.waktu_mulai_reschedule, j.waktu_mulai) AS mulai_efektif
-                    FROM jadwal_kelas j
-                    WHERE j.id_kelompok = :id_kelompok
-                      AND j.status = 1
-                      AND (
-                          CAST(:bulan AS DATE) IS NULL
-                          OR DATE_TRUNC('month', COALESCE(j.tanggal_reschedule, j.tanggal)) = CAST(:bulan AS DATE)
-                      )
-                ),
-                kehadiran AS (
-                    SELECT
-                        p.id_user, j.type_pertemuan,
-                        CASE
-                            WHEN ap.id_absensi_peserta IS NOT NULL THEN ap.status_kehadiran
-                            WHEN j.mulai_efektif <= :now THEN 'ALPHA'
-                            ELSE 'BELUM'
-                        END AS status_kehadiran
-                    FROM peserta p
-                    CROSS JOIN jadwal j
-                    LEFT JOIN absensi_peserta ap
-                        ON ap.id_jadwal = j.id_jadwal
-                       AND ap.id_peserta = p.id_user
-                       AND ap.status = 1
-                )
-                SELECT
-                    p.id_user AS id_peserta, p.nama, p.nickname, p.no_hp, p.email,
-                    k.type_pertemuan, k.status_kehadiran,
-                    COUNT(k.id_user) AS jumlah
-                FROM peserta p
-                LEFT JOIN kehadiran k
-                    ON k.id_user = p.id_user
-                GROUP BY p.id_user, p.nama, p.nickname, p.no_hp, p.email, k.type_pertemuan, k.status_kehadiran
-            """), {
-                "id_kelompok": id_kelompok,
-                "bulan": bulan,
-                "now": get_wib()
-            }).mappings().fetchall()
-
-            email = {row["id_peserta"]: row["email"] for row in rows}
-
-            return {
-                "daftar_bulan": daftar_bulan,
-                "peserta": [{**item, "email": email[item["id_peserta"]]} for item in build_rekap_peserta(rows)]
-            }
-
-    except SQLAlchemyError as e:
-        print(f"[get_rekap_absensi_kelompok] Error: {e}")
         raise

@@ -237,13 +237,14 @@ def _tabel_peserta(styles, peserta):
 def _catatan(styles):
     return KeepTogether([Paragraph(
         f"<font color='{SLIP_HEX_MAROON}'><b>Catatan</b></font><br/>"
-        "1. <b>Terlaksana</b> = jadwal yang sudah dimulai saat dokumen dicetak; "
+        "1. <b>Terlaksana</b> = jadwal yang sudah dimulai saat dokumen dicetak dan ada catatannya; "
         "<b>Jadwal</b> = seluruh jadwal pada periode.<br/>"
-        "2. Peserta yang tidak absen pada jadwal yang sudah dimulai dihitung <b>Alpha</b>.<br/>"
+        "2. Peserta yang tidak absen pada jadwal yang sudah dimulai dihitung <b>Alpha</b>, kecuali mentornya "
+        "tidak check-in: jadwal itu belum dicatat dan tidak masuk Terlaksana.<br/>"
         "3. <b>Kehadiran (Terlaksana)</b> = hadir ÷ pertemuan terlaksana; "
         "<b>Kehadiran (Keseluruhan)</b> = hadir ÷ seluruh jadwal periode.<br/>"
         "4. Kolom Online / Offline: hadir/terlaksana, di bawahnya persentase terlaksana · keseluruhan.<br/>"
-        "5. Jadwal dihitung dari jadwal kelas dan jadwal kelompok belajar yang diikuti peserta.",
+        "5. Jadwal dihitung dari jadwal kelas dan jadwal kelompok belajar sejak peserta bergabung.",
         styles["note"]
     )])
 

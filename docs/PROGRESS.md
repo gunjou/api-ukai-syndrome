@@ -1,7 +1,11 @@
 # Progres — api-ukai-syndrome (Flask)
 
 ## Sekarang
-- **2026-12-17: kebutuhan refactor web-ukai-mentor** (belum commit/deploy). Baru: `GET /absensi/rekap/kelompok/<id>?bulan=` (mentor dengan jadwal aktif di kelompok; hitungan sama dengan rekap kelas, ditambah `email` & `nama_batch`). Akses `/tryout/tunggakan/monitoring` dan `/materi/progress/monitoring` kini admin + wali kelas kelas itu (keputusan user), mentor lain 403; tunggakan booster tidak berubah. pytest 143 lulus, SQL rekap dicocokkan dengan data nyata (SELECT saja). ⚠️ Deploy bersamaan dengan FE mentor baru: halaman lamanya akan 403 untuk mentor non-wali.
+- **2026-12-18: data menu Kelas web-ukai-mentor** (di-commit, belum di-push/deploy; tanpa perubahan skema DB). Kontrak: `../web-ukai-mentor/docs/API.md` bagian E.
+  - Rekap kelas & kelompok kini memakai satu CTE (`REKAP_*` di `q_absensi.py`). Perubahan angka yang disetujui user: sesi tanpa check-in mentor dan tanpa catatan = `belum_dicatat` (bukan Alpha, tidak masuk persentase); sesi kelompok dihitung sejak peserta bergabung, ditambah sesi yang sudah punya catatan.
+  - Susulan langsung dihitung hadir tanpa verifikasi (keputusan user); verifikasi menyusul.
+  - Baru: `/absensi/rekap/{kelas,kelompok}/<id>/{sesi,peserta/<id_peserta>}`, `/materi/progress/monitoring/<id_user>`. Monitoring materi menampilkan peserta walau kelasnya belum punya materi; tunggakan tryout mengabaikan tryout yang aksesnya belum dimulai.
+- **2026-12-17: kebutuhan refactor web-ukai-mentor** (sudah di-deploy). Baru: `GET /absensi/rekap/kelompok/<id>?bulan=` (mentor dengan jadwal aktif di kelompok; hitungan sama dengan rekap kelas, ditambah `email` & `nama_batch`). Akses `/tryout/tunggakan/monitoring` dan `/materi/progress/monitoring` kini admin + wali kelas kelas itu (keputusan user), mentor lain 403; tunggakan booster tidak berubah. pytest 143 lulus, SQL rekap dicocokkan dengan data nyata (SELECT saja). ⚠️ Deploy bersamaan dengan FE mentor baru: halaman lamanya akan 403 untuk mentor non-wali.
 - **2026-12-11: kelompok booster dihapus total** (booster = satu kelompok, jadwal ONLINE/OFFLINE langsung ke booster). Endpoint `/booster/.../kelompok` dihapus; target jadwal `id_booster_kelompok`, kolom import `nama_kelompok`/`nama_kelompok_booster` dihapus; query jadwal/absensi/payroll/tukar tidak join `booster_kelompok` lagi. Uji HTTP :5001 19/19 PASS, pytest 134, smoke 152 GET (3 error 500 lama: `/kelas-private/user-selection`, `/materi/progress/monitoring` tanpa parameter wajib — bukan regresi). SQL DROP sudah dijalankan user di DB dev (tabel & kolom kelompok booster hilang, constraint target dibuat ulang); uji ulang 19/19 PASS. Di-commit & push 2026-12-11.
 - **2026-12-11: booster tanpa assign mentor** (seperti kelompok). Semua mentor aktif bisa dijadwalkan di booster; cek `booster_mentor` dihapus dari jadwal (buat/edit grup/bulk/tukar), tryout & hasil tryout mentor, tunggakan, `/booster/mentor/me`. Endpoint admin `/booster/<id>/mentor` & `DELETE /booster/mentor/<id>` dihapus; tab Mentor di FE admin dihapus. Mentor bisa tambah materi ke modul booster aktif. Tabel `booster_mentor` sudah di-drop user di DB dev. **Uji API 12/12 PASS** (skrip `scratchpad/test_booster_tanpa_mentor.py`, Flask test client, sisa data uji 0), pytest 134 passed, query kandidat tukar/pindah jalan. Uji browser admin OK (tab Mentor hilang, tambah modul OK, form jadwal Booster menampilkan semua mentor). Di-commit & push 2026-12-11. Saat deploy: kode dulu, baru DROP TABLE di prod.
 - Status: **fitur Booster selesai end-to-end** — backend Flask + Go, FE admin, FE mentor, FE peserta. Semua diuji (regresi backend 2026-12-09, uji browser FE 2026-12-10). Sisa data uji 0.
@@ -17,6 +21,8 @@
 4. [ ] Commit [x] 2026-12-10 → push [x] → deploy (manual user)
 
 ## Todo
+- [ ] Verifikasi absensi susulan oleh mentor/admin (kolom `status_verifikasi` sudah ada; data lama tersimpan `menunggu_verifikasi`)
+- [ ] Rekap kehadiran: peserta yang pindah **kelas** masih dihitung seperti dulu (sesi sebelum bergabung = Alpha); kelompok sudah diperbaiki
 - [x] Commit semua repo 2026-12-10
 - [x] Push 2026-12-10
 - [ ] Deploy (manual oleh user)
