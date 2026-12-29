@@ -1,6 +1,7 @@
 # Progres — api-ukai-syndrome (Flask)
 
 ## Sekarang
+- **2026-12-29: absensi peserta yang dihapus bisa dicatat ulang.** Aturan unik `(id_jadwal, id_peserta)` diganti indeks parsial `uq_absensi_peserta_aktif` (`status = 1`); sudah dijalankan di DB asli, tanpa perubahan kode. SQL & rollback: `docs/sql/2026-12-29_absensi_peserta_unik_aktif.sql`.
 - **2026-12-18: foto bukti hadir mentor** (permintaan user, untuk detail jadwal offline di web-ukai-mentor). `GET /absensi/mentor/<id_jadwal>/status` ditambah `evidence_checkin_url` & `evidence_checkout_url`; kolom lain tetap (lama vs baru sama di 40 jadwal). Tanpa perubahan skema DB. Sudah di-deploy (info user).
 - **2026-12-18: PDF rekap kehadiran kelas** memuat email kecil di bawah nama (`e_rekap_kelas.py`, permintaan user). Belum di-commit/push/deploy; pytest `test_rekap_kelas.py` 10 lulus.
 - **2026-12-18: data menu Kelas web-ukai-mentor** (di-commit, belum di-push/deploy; tanpa perubahan skema DB). Kontrak: `../web-ukai-mentor/docs/API.md` bagian E.
