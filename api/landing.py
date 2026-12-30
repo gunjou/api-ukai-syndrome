@@ -158,14 +158,6 @@ def blok_artikel(v):
     return {"type": tipe, **BLOK[tipe](v)}
 
 
-def item_legal(v):
-    return teks()(v) if isinstance(v, str) else objek({"label": teks(200), "text": teks()})(v)
-
-
-bagian_legal = objek({"heading": teks(250)},
-                     {"body": teks(10000), "items": daftar(item_legal), "footnote": teks()})
-
-
 class Kolom:
     def __init__(self, cek, wajib=False, null=False):
         self.cek, self.wajib, self.null = cek, wajib, null
@@ -219,11 +211,6 @@ KOLOM = {
         "cover": boleh_null(gambar), "isi": Kolom(daftar(blok_artikel, 300)), "seo": Kolom(seo),
         "terbit_pada": boleh_null(waktu), "status": status,
     },
-}
-KOLOM_LEGAL = {
-    "judul": Kolom(teks(200)), "deskripsi": Kolom(teks(500)), "keterangan": boleh_null(teks(150)),
-    "pembuka": Kolom(teks(10000)), "bagian": Kolom(daftar(bagian_legal)),
-    "tombol_email": boleh_null(objek({"label": teks(100), "email": teks(200), "subject": teks(200)})), "seo": Kolom(seo),
 }
 
 # Bagian yang bisa diatur di landing_konten.
@@ -385,17 +372,8 @@ class LandingArtikelResource(PublikResource):
         return sukses(data) if data else gagal("Artikel tidak ditemukan", 404)
 
 
-@landing_ns.route("/legal/<string:slug>")
-class LandingLegalResource(PublikResource):
-    @landing_ns.doc(security=[])
-    def get(self, slug):
-        """Akses: publik, Satu halaman legal"""
-        data = q.get_legal(slug)
-        return sukses(data) if data else gagal("Halaman tidak ditemukan", 404)
-
-
 # ============================================================================ #
-#                      #ANCHOR - ADMIN: KONTEN, LEGAL, GAMBAR                  #
+#                      #ANCHOR - ADMIN: KONTEN, GAMBAR                         #
 # ============================================================================ #
 
 @landing_ns.route("/admin/konten")
@@ -422,26 +400,6 @@ class AdminKontenResource(AdminResource):
             raise InputSalah({"isi": "harus berupa objek"})
         periksa_konten(isi)
         return sukses(q.simpan_konten(kunci, isi, id_admin()), "Konten berhasil disimpan")
-
-
-@landing_ns.route("/admin/legal")
-class AdminLegalListResource(AdminResource):
-    def get(self):
-        """Akses: admin, Daftar halaman legal"""
-        return sukses(q.get_list_legal())
-
-
-@landing_ns.route("/admin/legal/<string:slug>")
-class AdminLegalResource(AdminResource):
-    def get(self, slug):
-        """Akses: admin, Satu halaman legal"""
-        data = q.get_legal(slug)
-        return sukses(data) if data else gagal("Halaman tidak ditemukan", 404)
-
-    def put(self, slug):
-        """Akses: admin, Ubah isi halaman legal (slug & bahasa tidak bisa diubah: tertaut di Play Store/App Store)"""
-        data = q.update_legal(slug, validasi(KOLOM_LEGAL, baca_json()), id_admin())
-        return sukses(data, "Halaman berhasil disimpan") if data else gagal("Halaman tidak ditemukan", 404)
 
 
 FORMAT_GAMBAR = {"JPEG": ("jpg", "image/jpeg"), "PNG": ("png", "image/png"), "WEBP": ("webp", "image/webp")}

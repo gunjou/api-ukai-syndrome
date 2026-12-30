@@ -43,7 +43,7 @@ ENTITAS = {
 }
 BISA_DIURUTKAN = ("program", "alumni", "mentor", "modul", "faq")
 
-KOLOM_JSON = {"fitur", "cocok_untuk", "silabus", "seo", "foto", "cover", "prestasi", "isi", "bagian", "tombol_email"}
+KOLOM_JSON = {"fitur", "cocok_untuk", "silabus", "seo", "foto", "cover", "prestasi", "isi"}
 
 
 def _bind(kolom):
@@ -83,9 +83,6 @@ def get_landing():
                     SELECT {e['pk']}, {', '.join(e['publik'])}
                     FROM {e['tabel']} WHERE status = 1 ORDER BY {e['urut']}
                 """)
-        hasil["legal"] = _semua(conn, """
-            SELECT slug, bahasa, slug_alternatif, judul, deskripsi, updated_at FROM landing_legal ORDER BY slug
-        """)
         return hasil
 
 
@@ -130,14 +127,6 @@ def get_artikel_publik_by_slug(slug):
             AND id_artikel <> :id ORDER BY (kategori = :kategori) DESC, terbit_pada DESC, id_artikel DESC LIMIT 3
         """, sekarang=sekarang, id=artikel["id_artikel"], kategori=artikel["kategori"])
         return {**artikel, "menit_baca": menit_baca(artikel["isi"]), "terkait": [_ringkas(a) for a in terkait]}
-
-
-def get_legal(slug):
-    with get_connection().connect() as conn:
-        return _satu(conn, """
-            SELECT slug, bahasa, slug_alternatif, judul, deskripsi, keterangan, pembuka, bagian, tombol_email, seo, updated_at
-            FROM landing_legal WHERE slug = :slug
-        """, slug=slug)
 
 
 # ============================================================================ #
@@ -218,13 +207,3 @@ def update_urutan(nama, ids, id_admin):
         for urutan, id_ in enumerate(ids, 1):
             _update(conn, e["tabel"], e["pk"], id_, {"urutan": urutan}, id_admin)
         return True
-
-
-def get_list_legal():
-    with get_connection().connect() as conn:
-        return _semua(conn, "SELECT slug, bahasa, judul, updated_at FROM landing_legal ORDER BY slug")
-
-
-def update_legal(slug, data, id_admin):
-    with get_connection().begin() as conn:
-        return _update(conn, "landing_legal", "slug", slug, data, id_admin)

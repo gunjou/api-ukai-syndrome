@@ -60,7 +60,8 @@ def engine():
         psql = ["psql", "-h", str(folder), "-U", "uji", "-d", "postgres", "-v", "ON_ERROR_STOP=1"]
         subprocess.run([*psql, "-c", "CREATE TABLE users (id_user INTEGER PRIMARY KEY); INSERT INTO users VALUES (7)"],
                        check=True, capture_output=True)
-        subprocess.run([*psql, "-f", str(ROOT / "docs/sql/2026-12-30_landing_tabel.sql")], check=True, capture_output=True)
+        for sql in ("landing_tabel", "landing_legal_hapus"):
+            subprocess.run([*psql, "-f", str(ROOT / f"docs/sql/2026-12-30_{sql}.sql")], check=True, capture_output=True)
         eng = create_engine(f"postgresql+psycopg2://uji@/postgres?host={folder}")
         yield eng
         eng.dispose()
@@ -74,7 +75,7 @@ def db(engine):
     with patch.object(Q, "get_connection", return_value=engine):
         yield engine
     with engine.begin() as c:
-        tabel = [*(e["tabel"] for e in Q.ENTITAS.values()), "landing_konten", "landing_legal"]
+        tabel = [*(e["tabel"] for e in Q.ENTITAS.values()), "landing_konten"]
         c.execute(text(f"TRUNCATE {', '.join(tabel)} RESTART IDENTITY CASCADE"))
 
 
@@ -90,7 +91,7 @@ def publik(path=""):
 
 def test_semua_rute_admin_dijaga():
     rute = [(r.rule, m) for r in app.url_map.iter_rules() if r.rule.startswith("/landing/admin") for m in r.methods - {"HEAD", "OPTIONS"}]
-    assert len(rute) == 13
+    assert len(rute) == 10
     for rule, metode in rute:
         path = (rule.replace("<int:id_>", "1").replace("<string:kunci>", "hero").replace("<string:slug>", "x"))
         path = path if "<any" not in path else path[:path.index("<any")] + "faq" + path[path.index(":data>") + 6:]
@@ -105,7 +106,7 @@ def test_swagger_terbentuk():
 
 def test_publik_kosong_dan_error_database():
     data = publik()
-    assert data["konten"] == {} and data["program"] == [] and data["legal"] == []
+    assert data["konten"] == {} and data["program"] == [] and "legal" not in data
     # Database mati harus 500, bukan data kosong
     with patch.object(Q, "get_connection", return_value=create_engine("postgresql+psycopg2://x@/x?host=/tmp/tidak-ada")):
         body = kirim("GET", "", harap=500, headers={})
@@ -247,18 +248,6 @@ def test_konten():
     kirim("PUT", "/admin/konten/tidak-ada", {"isi": {}}, 404)
     kirim("PUT", "/admin/konten/hero", {"isi": []}, 400)
     kirim("PUT", "/admin/konten/menu", {"isi": {"tautan": [{"href": " JavaScript:alert(1)"}]}}, 400)
-
-
-def test_legal(db):
-    with db.begin() as c:
-        c.execute(text("""INSERT INTO landing_legal (slug, bahasa, slug_alternatif, judul, deskripsi, pembuka)
-                          VALUES ('privacy-policy-id', 'id', 'privacy-policy', 'J', 'D', 'P')"""))
-    bagian = [{"heading": "H", "items": ["teks", {"label": "Email", "text": "a@b.c"}], "footnote": "F"}]
-    kirim("PUT", "/admin/legal/privacy-policy-id", {"slug": "lain", "bagian": bagian, "tombol_email": None})
-    data = publik("/legal/privacy-policy-id")
-    assert data["bagian"] == bagian and data["judul"] == "J"
-    kirim("PUT", "/admin/legal/tidak-ada", {"judul": "x"}, 404)
-    kirim("GET", "/legal/tidak-ada", harap=404, headers={})
 
 
 def berkas(fmt="JPEG", ukuran=(40, 20), exif=None):
