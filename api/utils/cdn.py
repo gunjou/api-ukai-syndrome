@@ -25,7 +25,7 @@ def upload_image_to_cdn(image_file, folder="tryout"):
 
     try:
         response = requests.post(
-            f"{CDN_UPLOAD_URL}/tryout",
+            f"{CDN_UPLOAD_URL}/{folder}",
             headers=headers,
             files=files,
             data=data

@@ -1,5 +1,5 @@
 -- 10 tabel konten landing page (dikelola admin, dibaca publik lewat API).
--- BELUM dijalankan di database asli.
+-- Sudah dijalankan di database asli 2026-12-30.
 -- Hanya membuat tabel baru; tidak mengubah atau menghapus tabel/data yang sudah ada.
 -- Jalankan dengan: psql -v ON_ERROR_STOP=1 -f <file ini>
 --
@@ -9,7 +9,7 @@
 --   gambar     : JSON {"url", "width", "height", "alt"}; NULL = pakai tampilan bawaan
 --   seo        : JSON {"judul", "deskripsi", "gambar", "noindex"}; {} = otomatis dari isi data
 --   updated_by : admin yang terakhir mengubah
---   waktu      : WIB tanpa zona waktu, diisi backend seperti tabel v1 lain
+--   waktu      : WIB tanpa zona waktu, WAJIB diisi backend (get_wib); now() di server ini = UTC
 BEGIN;
 
 -- Batal sendiri bila tabel users sedang terkunci lama.

@@ -1,7 +1,7 @@
 # Progres — api-ukai-syndrome (Flask)
 
 ## Sekarang
-- **2026-12-30: landing page dikelola dari admin** (permintaan user; frontend `../v2-landing-ukaisyndrome`). SQL 10 tabel `landing_*` ditulis dan lulus uji di Postgres sementara, **belum dijalankan di DB asli**: `docs/sql/2026-12-30_landing_tabel.sql`. Langkah berikutnya: user memeriksa & menjalankan SQL → backend.
+- **2026-12-30: landing page dikelola dari admin** (permintaan user; frontend `../v2-landing-ukaisyndrome`). SQL 10 tabel `landing_*` **sudah dijalankan user di DB asli** dan dicek (10 tabel, masih kosong): `docs/sql/2026-12-30_landing_tabel.sql`. Zona waktu DB = UTC, jadi `created_at`/`updated_at`/`terbit_pada` wajib diisi backend (`get_wib()`). **Backend selesai** (`api/landing.py`, `api/query/q_landing.py`, uji `tests/test_landing.py` di Postgres sementara); di-commit 2026-12-30, belum di-deploy; gambar landing masuk kategori CDN `assets` (keputusan user; CDN menolak kategori `landing`), sudah diuji user. Langkah berikutnya: user memeriksa → menu admin (tahap 3).
 - **2026-12-29: absensi peserta yang dihapus bisa dicatat ulang.** Aturan unik `(id_jadwal, id_peserta)` diganti indeks parsial `uq_absensi_peserta_aktif` (`status = 1`); sudah dijalankan di DB asli, tanpa perubahan kode. SQL & rollback: `docs/sql/2026-12-29_absensi_peserta_unik_aktif.sql`.
 - **2026-12-18: foto bukti hadir mentor** (permintaan user, untuk detail jadwal offline di web-ukai-mentor). `GET /absensi/mentor/<id_jadwal>/status` ditambah `evidence_checkin_url` & `evidence_checkout_url`; kolom lain tetap (lama vs baru sama di 40 jadwal). Tanpa perubahan skema DB. Sudah di-deploy (info user).
 - **2026-12-18: PDF rekap kehadiran kelas** memuat email kecil di bawah nama (`e_rekap_kelas.py`, permintaan user). Belum di-commit/push/deploy; pytest `test_rekap_kelas.py` 10 lulus.
@@ -25,8 +25,9 @@
 4. [ ] Commit [x] 2026-12-10 → push [x] → deploy (manual user)
 
 ## Todo
-- [ ] Landing 1: user menjalankan SQL tabel `landing_*`
-- [ ] Landing 2: backend — publik `/landing`, `/landing/alumni`, `/landing/artikel`, `/landing/artikel/<slug>`; admin `/landing/admin/...` + upload gambar CDN (admin saja, cek jenis & ukuran)
+- [x] Landing 1: user menjalankan SQL tabel `landing_*`
+- [x] Landing 2: backend — publik `/landing`, `/landing/alumni`, `/landing/artikel`, `/landing/artikel/<slug>`, `/landing/legal/<slug>`; admin `/landing/admin/...` + upload gambar CDN (admin saja, cek jenis & ukuran)
+- [ ] Landing 2b: periksa susunan `isi` tiap kunci `landing_konten` di backend setelah form admin & landing menetapkannya
 - [ ] Landing 3: menu "Landing Page" di `web-ukai-syndrome`
 - [ ] Landing 4: `v2-landing-ukaisyndrome` pindah ke SSR + ambil data dari API
 - [ ] Landing 5: isi konten awal (data contoh tidak ikut), uji, rilis
