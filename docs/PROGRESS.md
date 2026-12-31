@@ -1,6 +1,8 @@
 # Progres — api-ukai-syndrome (Flask)
 
 ## Sekarang
+- **2026-12-31: Landing 4 selesai di `../v2-landing-ukaisyndrome`, belum di-commit/deploy** — SSR, data dari `GET /landing…` disimpan ±1 menit; semua 21 bagian `konten` wajib terisi (jalankan `landing_konten_awal.sql`), kalau tidak situs menjawab 503. Cara pasang: `docs/deploy.md` di repo itu. Lanjut: Landing 5.
+- **2026-12-30: Landing 2b selesai, belum di-commit/deploy** — susunan `isi` tiap bagian `landing_konten` kini diperiksa (`KONTEN` di `api/landing.py`; nama isian = `tampilanSitus.js` di `web-ukai-syndrome`). Tanda `{…}` yang tidak dikenal dan tujuan tautan yang tidak aman ditolak. Isi awal (semua teks landing sekarang): `docs/sql/2026-12-30_landing_konten_awal.sql`, **belum dijalankan**, dijalankan user; aman diulang (tidak menimpa). Tidak bergantung urutan deploy.
 - **2026-12-30: landing page dikelola dari admin** (permintaan user; frontend `../v2-landing-ukaisyndrome`). SQL 10 tabel `landing_*` **sudah dijalankan user di DB asli** dan dicek (10 tabel): `docs/sql/2026-12-30_landing_tabel.sql`. Zona waktu DB = UTC, jadi `created_at`/`updated_at`/`terbit_pada` wajib diisi backend (`get_wib()`). **Backend selesai** (`api/landing.py`, `api/query/q_landing.py`, uji `tests/test_landing.py` di Postgres sementara); di-commit dan di-deploy user 2026-12-30; tabel kini berisi data contoh (lihat PROGRESS `web-ukai-syndrome`), wajib diganti data asli sebelum rilis; gambar landing masuk kategori CDN `assets` (keputusan user; CDN menolak kategori `landing`), sudah diuji user. Langkah berikutnya: user memeriksa → menu admin (tahap 3).
 - **2026-12-29: absensi peserta yang dihapus bisa dicatat ulang.** Aturan unik `(id_jadwal, id_peserta)` diganti indeks parsial `uq_absensi_peserta_aktif` (`status = 1`); sudah dijalankan di DB asli, tanpa perubahan kode. SQL & rollback: `docs/sql/2026-12-29_absensi_peserta_unik_aktif.sql`.
 - **2026-12-18: foto bukti hadir mentor** (permintaan user, untuk detail jadwal offline di web-ukai-mentor). `GET /absensi/mentor/<id_jadwal>/status` ditambah `evidence_checkin_url` & `evidence_checkout_url`; kolom lain tetap (lama vs baru sama di 40 jadwal). Tanpa perubahan skema DB. Sudah di-deploy (info user).
@@ -27,10 +29,11 @@
 ## Todo
 - [x] Landing 1: user menjalankan SQL tabel `landing_*`
 - [x] Landing 2: backend — publik `/landing`, `/landing/alumni`, `/landing/artikel`, `/landing/artikel/<slug>`; admin `/landing/admin/...` + upload gambar CDN (admin saja, cek jenis & ukuran)
-- [ ] Landing 2b: periksa susunan `isi` tiap kunci `landing_konten` di backend setelah form admin & landing menetapkannya
+- [x] Landing 2b: periksa susunan `isi` tiap kunci `landing_konten` di backend
+- [ ] Landing: user menjalankan `docs/sql/2026-12-30_landing_konten_awal.sql`
 - [ ] Landing: legal dicabut dari backend (keputusan user: statis di kode landing), sudah di-commit & push. Deploy backend DULU, baru user menjalankan `docs/sql/2026-12-30_landing_legal_hapus.sql` (drop `landing_legal`); terbalik = `GET /landing` error 500
-- [ ] Landing 3: menu "Landing Page" di `web-ukai-syndrome` (3a Data Landing & 3b Artikel selesai, sisa 3c Tampilan Situs)
-- [ ] Landing 4: `v2-landing-ukaisyndrome` pindah ke SSR + ambil data dari API
+- [x] Landing 3: menu "Landing Page" di `web-ukai-syndrome` (3a Data Landing, 3b Artikel, 3c Tampilan Situs)
+- [x] Landing 4: `v2-landing-ukaisyndrome` pindah ke SSR + ambil data dari API
 - [ ] Landing 5: isi konten awal (data contoh tidak ikut), uji, rilis
 - [ ] Verifikasi absensi susulan oleh mentor/admin (kolom `status_verifikasi` sudah ada; data lama tersimpan `menunggu_verifikasi`)
 - [ ] Rekap kehadiran: peserta yang pindah **kelas** masih dihitung seperti dulu (sesi sebelum bergabung = Alpha); kelompok sudah diperbaiki

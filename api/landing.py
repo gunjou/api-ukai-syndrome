@@ -1,6 +1,5 @@
 # Modul landing: konten landing page (v2-landing-ukaisyndrome).
 # Publik: GET /landing... (tanpa login, hanya baca). Admin: /landing/admin/... (kelola konten).
-import math
 import re
 import uuid
 from datetime import date, datetime
@@ -31,7 +30,6 @@ landing_ns = Namespace("landing", description="Landing page: konten publik & pen
 # Tiap pemeriksa menerima nilai dari JSON, mengembalikan nilai bersih, atau raise ValueError(pesan).
 
 INT_MAX = 2_147_483_647
-SKEMA_BAHAYA = re.compile(r"^\s*(javascript|data|vbscript)\s*:", re.I)
 
 
 def teks(maks=5000):
@@ -213,13 +211,140 @@ KOLOM = {
     },
 }
 
-# Bagian yang bisa diatur di landing_konten.
-# shortcut: susunan `isi` tiap bagian belum diperiksa, tambahkan setelah form admin & landing (tahap 3-4) menetapkannya
-KUNCI_KONTEN = (
-    "umum", "menu", "seo", "teks", "hero", "kelulusan", "alumni", "mentor", "modul", "sebaran", "alur", "program",
-    "faq", "blog", "ajakan", "aplikasi", "halaman_alumni", "halaman_blog", "halaman_artikel", "halaman_program",
-    "halaman_404",
-)
+# ============================================================================ #
+#                        #ANCHOR - SUSUNAN KONTEN SITUS                        #
+# ============================================================================ #
+# Kata di judul yang diapit *bintang* diberi stabilo. Tanda {nama} diganti angka/nama asli oleh landing.
+
+TANDA_UMUM = {"nama_situs", "tahun", "jumlah_mentor", "jumlah_kota", "jumlah_kelompok", "jumlah_halaman"}
+
+
+def kalimat(maks, *tanda):
+    """Teks situs. `tanda` = tanda {…} tambahan yang hanya berlaku di teks ini."""
+    boleh = TANDA_UMUM | set(tanda)
+
+    def cek(v):
+        v = teks(maks)(v)
+        asing = [t for t in re.findall(r"\{([^{}]*)\}", v) if t not in boleh]
+        if asing:
+            raise ValueError(f"tanda {{{asing[0]}}} tidak dikenal, yang bisa dipakai: {', '.join(f'{{{t}}}' for t in sorted(boleh))}")
+        return v
+    return cek
+
+
+def tujuan(v):
+    """Tujuan tautan: "whatsapp" (nomor admin di bagian umum), bagian halaman, halaman situs, atau alamat lengkap."""
+    v = teks(1000)(v)
+    if not re.fullmatch(r"whatsapp|#[\w-]+|/(?![/\\])\S*|https?://\S+|mailto:\S+@\S+|tel:\+?\d+", v):
+        raise ValueError("harus halaman situs (mis. /alumni) atau alamat https yang lengkap")
+    return v
+
+
+def pola(regex, pesan):
+    def cek(v):
+        v = teks(150)(v)
+        if not re.fullmatch(regex, v):
+            raise ValueError(pesan)
+        return v
+    return cek
+
+
+pendek, sedang, panjang = kalimat(100), kalimat(200), kalimat(600)
+tombol = objek({"label": pendek, "tujuan": tujuan})
+tautan = daftar(tombol, 20)
+
+TAMPIL = {"tampil": wajib(boolean)}
+KEPALA = {"label": boleh_null(pendek), "judul": wajib(sedang), "deskripsi": boleh_null(panjang)}
+KARTU = {"kartu_judul": wajib(sedang), "kartu_deskripsi": boleh_null(panjang), "tombol": boleh_null(tombol)}
+GAMBAR = {"gambar": boleh_null(gambar)}  # null = ilustrasi bawaan landing
+
+KONTEN = {
+    "umum": {
+        "nama_situs": wajib(teks(100)), "tagline": wajib(panjang), "logo": boleh_null(gambar), "favicon": boleh_null(gambar),
+        "whatsapp": wajib(pola(r"[1-9]\d{7,14}", "harus angka dengan kode negara tanpa +, mis. 6281234567890")),
+        "telepon": wajib(teks(30)), "email": wajib(pola(r"[^@\s]+@[^@\s]+\.[^@\s]+", "harus alamat email yang benar")),
+        "play_store": boleh_null(url), "app_store": boleh_null(url),
+        "sosial": wajib(daftar(objek({"nama": teks(50), "akun": teks(100), "url": url}), 10)), "hak_cipta": wajib(sedang),
+    },
+    "menu": {
+        "tautan": wajib(tautan), "masuk": boleh_null(tombol),
+        "layanan_judul": wajib(pendek), "layanan": wajib(tautan), "bantuan_judul": wajib(pendek), "bantuan": wajib(tautan),
+        "kontak_judul": wajib(pendek),
+    },
+    "seo": {
+        "beranda": wajib(seo), "alumni": wajib(seo), "blog": wajib(seo),
+        # Dipakai paket yang kolom SEO-nya kosong
+        "program_judul": wajib(kalimat(200, "paket", "pertemuan")),
+        "program_deskripsi": wajib(kalimat(500, "paket", "pertemuan", "fitur")),
+        "gambar_bagikan": boleh_null(gambar),
+    },
+    "teks": {nama: wajib(pendek) for nama in (
+        "lulus", "garansi", "paling_dipilih", "paket", "pertemuan", "skor_akhir", "baca_artikel", "ikuti")}
+        | {"menit_baca": wajib(kalimat(100, "menit"))},
+    "hero": {
+        **TAMPIL, **KEPALA, "tombol_utama": boleh_null(tombol), "tombol_kedua": boleh_null(tombol), **GAMBAR,
+        "statistik": wajib(daftar(objek({"nilai": pendek, "label": pendek}), 4)),
+    },
+    "kelulusan": {
+        **TAMPIL, **KEPALA, "judul": wajib(kalimat(200, "jumlah")),
+        "label_nasional": wajib(pendek), "label_kami": wajib(pendek), "teks_jumlah": wajib(kalimat(100, "jumlah")),
+        "ringkasan": boleh_null(kalimat(600, "ujian", "periode", "persen", "nasional", "peserta")),
+        "judul_periode": wajib(pendek), "teks_peserta": wajib(kalimat(100, "peserta")), **GAMBAR,
+    },
+    "alumni": {**TAMPIL, **KEPALA, "tombol": boleh_null(tombol), "label_kartu": wajib(pendek)},
+    "mentor": {**TAMPIL, **KEPALA, "label_mode": wajib(kalimat(100, "mode")), "label_ipk": wajib(pendek)},
+    "modul": {**TAMPIL, **KEPALA, "label_halaman": wajib(kalimat(100, "halaman")), "label_isi": wajib(kalimat(100, "nama"))},
+    "sebaran": {
+        **TAMPIL, **KEPALA, "jumlah_mentor": wajib(bulat()),
+        **{nama: wajib(pendek) for nama in (
+            "label_mentor", "label_kelompok", "label_kota", "legenda_sedikit", "legenda_banyak", "judul_teratas", "satuan")},
+        "judul_lainnya": wajib(kalimat(100, "jumlah")),
+    },
+    "alur": {
+        **TAMPIL, "label": boleh_null(pendek), "judul": wajib(sedang),
+        "langkah": wajib(daftar(objek({"judul": pendek}, {"deskripsi": panjang}), 4)),
+    },
+    "program": {
+        **TAMPIL, **KEPALA, "teks_geser": boleh_null(pendek), "tombol_harga": wajib(kalimat(100, "paket")),
+        "pesan_wa": wajib(kalimat(500, "paket")), "tombol_detail": wajib(pendek),
+        "judul_termasuk": wajib(pendek), "termasuk": wajib(daftar(sedang, 20)),
+        "judul_garansi": wajib(pendek), "info_garansi": boleh_null(sedang), "syarat_garansi": wajib(daftar(sedang, 20)),
+        "catatan": boleh_null(sedang),
+    },
+    "faq": {**TAMPIL, "label": boleh_null(pendek), "judul": wajib(sedang), **KARTU},
+    "blog": {**TAMPIL, **KEPALA, "tombol": boleh_null(tombol)},
+    "ajakan": {
+        **TAMPIL, "judul": wajib(sedang), "deskripsi": boleh_null(panjang), "tombol_utama": boleh_null(tombol),
+        "tombol_kedua": boleh_null(tombol), "teks_siswa": boleh_null(sedang), **GAMBAR,
+    },
+    "aplikasi": {
+        **TAMPIL, "judul": wajib(sedang), "deskripsi": boleh_null(panjang), "fitur": wajib(daftar(sedang, 10)),
+        "label_toko": wajib(pendek), **GAMBAR,
+    },
+    "halaman_alumni": {
+        **KEPALA, "label_jumlah": wajib(pendek), "label_periode": wajib(pendek), "label_skor": wajib(pendek),
+        "filter_semua": wajib(pendek), "kosong": wajib(sedang), "tombol_kosong": wajib(pendek), **GAMBAR,
+    },
+    "halaman_blog": {
+        **KEPALA, "kategori": wajib(daftar(teks(100), 30)), "filter_semua": wajib(pendek), "label_terbaru": wajib(pendek),
+        "kosong": wajib(sedang), "tombol_kosong": wajib(pendek),
+    },
+    "halaman_artikel": {
+        **{nama: wajib(pendek) for nama in (
+            "tautan_kembali", "penulis", "tombol_bagikan", "tombol_salin", "teks_tersalin", "judul_terkait", "tautan_semua")},
+        **KARTU,
+    },
+    "halaman_program": {
+        "judul": wajib(kalimat(200, "paket", "pertemuan")),
+        **{nama: wajib(pendek) for nama in (
+            "tautan_kembali", "tombol_bandingkan", "label_ringkasan", "cocok_label", "cocok_judul", "silabus_label", "silabus_judul",
+            "termasuk_label", "termasuk_judul")},
+    },
+    "halaman_404": {
+        "judul": wajib(sedang), "deskripsi": boleh_null(panjang), "tombol_utama": boleh_null(tombol),
+        "tombol_kedua": boleh_null(tombol), "tautan": wajib(tautan),
+    },
+}
 
 
 class InputSalah(Exception):
@@ -255,21 +380,6 @@ def validasi(kolom, data, baru=False):
     if not hasil:
         raise InputSalah({"_": "Tidak ada data yang diubah"})
     return hasil
-
-
-def periksa_konten(v, jalur="isi"):
-    """Isi bebas, tetapi harus bisa disimpan sebagai JSONB dan tanpa tautan yang menjalankan skrip."""
-    if isinstance(v, dict):
-        for k, x in v.items():
-            periksa_konten(k, jalur)
-            periksa_konten(x, f"{jalur}.{k}")
-    elif isinstance(v, list):
-        for i, x in enumerate(v, 1):
-            periksa_konten(x, f"{jalur}.{i}")
-    elif isinstance(v, str) and ("\x00" in v or SKEMA_BAHAYA.match(v)):
-        raise InputSalah({jalur: "mengandung karakter atau tautan yang tidak diizinkan"})
-    elif isinstance(v, float) and not math.isfinite(v):
-        raise InputSalah({jalur: "angka tidak valid"})
 
 
 # ============================================================================ #
@@ -380,25 +490,25 @@ class LandingArtikelResource(PublikResource):
 class AdminKontenListResource(AdminResource):
     def get(self):
         """Akses: admin, Semua konten yang sudah diisi + daftar kunci yang tersedia"""
-        return sukses({"kunci_tersedia": list(KUNCI_KONTEN), "konten": q.get_list_konten()})
+        return sukses({"kunci_tersedia": list(KONTEN), "konten": q.get_list_konten()})
 
 
 @landing_ns.route("/admin/konten/<string:kunci>")
 class AdminKontenResource(AdminResource):
     def get(self, kunci):
         """Akses: admin, Satu bagian konten (isi kosong bila belum pernah diisi)"""
-        if kunci not in KUNCI_KONTEN:
+        if kunci not in KONTEN:
             return gagal("Bagian konten tidak dikenal", 404)
         return sukses(q.get_konten(kunci) or {"kunci": kunci, "isi": {}, "updated_at": None})
 
     def put(self, kunci):
         """Akses: admin, Simpan satu bagian konten. Body: {"isi": {...}} (mengganti seluruh isi bagian itu)"""
-        if kunci not in KUNCI_KONTEN:
+        if kunci not in KONTEN:
             return gagal("Bagian konten tidak dikenal", 404)
         isi = baca_json().get("isi")
         if not isinstance(isi, dict):
             raise InputSalah({"isi": "harus berupa objek"})
-        periksa_konten(isi)
+        isi = validasi(KONTEN[kunci], isi, baru=True)
         return sukses(q.simpan_konten(kunci, isi, id_admin()), "Konten berhasil disimpan")
 
 

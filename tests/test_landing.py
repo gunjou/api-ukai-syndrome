@@ -240,14 +240,41 @@ def test_urutan():
     kirim("PUT", "/admin/faq/urutan", {"ids": "1"}, 400)
 
 
+def test_konten_awal_lolos_aturan(engine):
+    """SQL isi awal: semua bagian terisi, lolos validasi tanpa ada yang terbuang, dan tidak menimpa bila dijalankan ulang."""
+    def jalankan():
+        subprocess.run(["psql", "-h", engine.url.query["host"], "-U", "uji", "-d", "postgres", "-v", "ON_ERROR_STOP=1",
+                        "-f", str(ROOT / "docs/sql/2026-12-30_landing_konten_awal.sql")], check=True, capture_output=True)
+    jalankan()
+    awal = publik()["konten"]
+    assert set(awal) == set(L.KONTEN)
+    for kunci, isi in awal.items():
+        assert set(isi) == set(L.KONTEN[kunci]), kunci
+        assert kirim("PUT", f"/admin/konten/{kunci}", {"isi": isi})["data"]["isi"] == isi
+    kirim("PUT", "/admin/konten/blog", {"isi": {"tampil": False, "judul": "Diubah"}})
+    jalankan()
+    assert publik()["konten"]["blog"] == {"tampil": False, "judul": "Diubah"}
+
+
 def test_konten():
-    assert kirim("GET", "/admin/konten/hero")["data"]["isi"] == {}
-    kirim("PUT", "/admin/konten/hero", {"isi": {"judul": "Lama", "x": 1}})
-    kirim("PUT", "/admin/konten/hero", {"isi": {"judul": "Untuk *apoteker*"}})
-    assert publik()["konten"] == {"hero": {"judul": "Untuk *apoteker*"}}
+    assert kirim("GET", "/admin/konten/blog")["data"]["isi"] == {}
+    benar = {"tampil": True, "judul": "Untuk *apoteker* di {jumlah_kota} kota"}
+    kirim("PUT", "/admin/konten/blog", {"isi": {**benar, "label": "Lama"}})
+    kirim("PUT", "/admin/konten/blog", {"isi": {**benar, "tidak_dikenal": 1}})
+    assert publik()["konten"] == {"blog": benar}  # seluruh bagian diganti
     kirim("PUT", "/admin/konten/tidak-ada", {"isi": {}}, 404)
-    kirim("PUT", "/admin/konten/hero", {"isi": []}, 400)
-    kirim("PUT", "/admin/konten/menu", {"isi": {"tautan": [{"href": " JavaScript:alert(1)"}]}}, 400)
+    kirim("PUT", "/admin/konten/blog", {"isi": []}, 400)
+    assert set(kirim("PUT", "/admin/konten/blog", {"isi": {}}, 400)["errors"]) == {"tampil", "judul"}
+    for kolom, nilai in (("judul", ""), ("judul", "Ada {jumlah_kotaa}"), ("judul", "Paket {paket}"), ("tampil", 1), ("tombol", {"label": "Klik"})):
+        assert kolom in kirim("PUT", "/admin/konten/blog", {"isi": {**benar, kolom: nilai}}, 400)["errors"], (kolom, nilai)
+
+
+def test_tujuan_tautan():
+    for v in ("whatsapp", "/", "/#program", "#faq", "/program/gold", "https://x.id/a?b=1", "mailto:a@x.id", "tel:+62812"):
+        assert L.tujuan(v) == v
+    for v in (" JavaScript:alert(1)", "data:text/html,x", "//jahat.com", "/\\jahat.com", "alumni", "https://a b", "/a\njavascript:x"):
+        with pytest.raises(ValueError):
+            L.tujuan(v)
 
 
 def berkas(fmt="JPEG", ukuran=(40, 20), exif=None):
